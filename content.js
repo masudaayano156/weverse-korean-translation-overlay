@@ -2844,10 +2844,13 @@
         : `${TRANSLATOR_HOME}archive`;
       setConnectionState(isLiveSession ? "live" : "archive");
     } else {
-      dom.sessionTitle.textContent = state.sessions.length
-        ? "이 방송과 일치하는 번역을 선택해 주세요"
-        : "한국어 번역을 기다리는 중";
-      dom.liveLabel.textContent = state.sessions.length ? "선택" : "대기";
+      const waitingForLive = state.broadcastInfo?.live === true;
+      dom.sessionTitle.textContent = waitingForLive
+        ? "이 방송의 번역을 기다리는 중"
+        : state.sessions.length
+          ? "이 방송과 일치하는 번역을 선택해 주세요"
+          : "한국어 번역을 기다리는 중";
+      dom.liveLabel.textContent = waitingForLive || !state.sessions.length ? "대기" : "선택";
       dom.liveLabel.classList.add("offline");
       dom.sourceLink.href = `${TRANSLATOR_HOME}archive`;
       setConnectionState("idle");
@@ -3461,8 +3464,7 @@
       : null;
     state.selectedSession = manualSession || core.chooseSessionForBroadcast(
       sessions,
-      state.broadcastInfo,
-      state.settings.selectedSessionId
+      state.broadcastInfo
     );
     migrateReplayClockToOnAir();
     const selectedSessionId = state.selectedSession?._id || null;
@@ -3536,8 +3538,8 @@
       });
       setStatus(
         state.broadcastInfo?.live === true
-          ? "진행 중인 공개 번역을 기다리는 중"
-          : "일치하는 보관 번역이 없으면 목록에서 직접 선택해 주세요."
+          ? "이 방송의 번역을 기다리는 중 · 생성되면 자동으로 연결됩니다."
+          : "일치하는 번역이 없으면 목록에서 직접 선택해 주세요."
       );
     }
 
@@ -3825,6 +3827,12 @@
   }
 
   function updateMessageStatus() {
+    if (!state.selectedSession) {
+      setStatus(state.broadcastInfo?.live === true
+        ? "이 방송의 번역을 기다리는 중 · 생성되면 자동으로 연결됩니다."
+        : "일치하는 번역이 없으면 목록에서 직접 선택해 주세요.");
+      return;
+    }
     if (state.adPlaying) {
       setStatus("광고 재생 중 · 자막 일시정지");
       return;
@@ -4108,7 +4116,9 @@
         ? isLiveTranslationMode()
           ? "첫 번째 한국어 번역을 기다리고 있습니다."
           : "현재 재생 시점에는 아직 번역이 없습니다."
-        : "이 방송과 일치하는 한국어 번역이 없습니다.";
+        : state.broadcastInfo?.live === true
+          ? "이 방송의 번역을 기다리는 중입니다. 번역이 생성되면 자동으로 연결됩니다. 목록에서 직접 선택할 수도 있습니다."
+          : "이 방송과 일치하는 한국어 번역이 없습니다.";
       updateMessageStatus();
       requestPlacement();
       return;

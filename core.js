@@ -475,7 +475,7 @@
     ].join("-");
   }
 
-  function chooseSessionForBroadcast(sessions, broadcast, selectedSessionId) {
+  function chooseSessionForBroadcast(sessions, broadcast) {
     const validSessions = Array.isArray(sessions)
       ? sessions.filter((session) => session && typeof session._id === "string")
       : [];
@@ -489,11 +489,28 @@
       : Number(info.startedAt);
     const hasStartedAt = Number.isFinite(startedAt);
     const hasLiveState = typeof info.live === "boolean";
-    const pageMembers = memberKeys(`${info.title || ""} ${info.author || ""}`);
+    // 방송 제목에 다른 멤버가 언급되어도 실제 방송 작성자를 우선합니다.
+    const authorMembers = memberKeys(info.author);
+    const pageMembers = authorMembers.size > 0
+      ? authorMembers
+      : memberKeys(info.title);
+
+    // 방송 정보 로딩 중이거나 라이브 멤버를 확정하지 못하면 자동 연결하지
+    // 않습니다. 직접 선택은 content.js의 현재 방송 전용 경로에서 처리합니다.
+    if (!hasLiveState || (info.live === true && pageMembers.size !== 1)) {
+      return null;
+    }
 
     if (hasStartedAt || hasLiveState || pageMembers.size > 0) {
       let best = null;
       for (const session of validSessions) {
+        const sessionMembers = memberKeys(session.title);
+        const matchesMember = [...pageMembers].some((key) => sessionMembers.has(key));
+        // 시각/활동량 점수로 다른 멤버나 보관 번역이 라이브에 연결되지 않게
+        // 점수를 계산하기 전에 후보를 제한합니다.
+        if (info.live === true && (session.live !== true || !matchesMember)) {
+          continue;
+        }
         const sessionStartedAt = Number(session.startedAt || session._creationTime);
         let score = 0;
 
@@ -518,11 +535,8 @@
           score += Boolean(session.live) === info.live ? 90 : -80;
         }
 
-        if (pageMembers.size > 0) {
-          const sessionMembers = memberKeys(session.title);
-          if ([...pageMembers].some((key) => sessionMembers.has(key))) {
-            score += 72;
-          }
+        if (matchesMember) {
+          score += 72;
         }
 
         score += Math.min(12, Number(session.messageCount || 0) / 100);
@@ -539,22 +553,10 @@
       if (best && best.score >= 45) {
         return best.session;
       }
-      if (info.live === true) {
-        return chooseLiveSession(
-          validSessions.filter((session) => session.live),
-          selectedSessionId
-        );
-      }
       return null;
     }
 
-    const selected = validSessions.find(
-      (session) => session._id === selectedSessionId
-    );
-    return selected || chooseLiveSession(
-      validSessions.filter((session) => session.live),
-      null
-    );
+    return null;
   }
 
   function takeLatestMessages(messages, limit) {
