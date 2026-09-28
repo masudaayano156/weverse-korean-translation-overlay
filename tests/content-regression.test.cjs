@@ -188,8 +188,9 @@ assert.match(isLiveRoute, /liveToVod\s*===\s*true/);
 assert.match(isLiveRoute, /live-chat-list/);
 assert.match(
   namedFunctionSource(contentSource, "normalizeReplayAnchors"),
-  /\(\?:live\|media\)/
+  /replayAnchorKey\(route\)/
 );
+assert.match(namedFunctionSource(contentSource, "replayAnchorKey"), /broadcastRouteMatch\(raw\)/);
 assert.match(
   namedFunctionSource(contentSource, "handleRouteOrVisibilityTick"),
   /dom\.panel\.hidden\s*!==\s*shouldHidePanel[\s\S]*applySettingsToUi\(\)/
@@ -428,7 +429,7 @@ const applySessions = namedFunctionSource(contentSource, "applySessions");
 const sessionChangedBranch = sourceBetween(
   applySessions,
   "if (sessionChanged)",
-  "if (\n      state.selectedSession"
+  "if (!state.selectedSession)"
 );
 assert.match(sessionChangedBranch, /state\.messages\s*=\s*\[\]/);
 assert.match(sessionChangedBranch, /state\.seenMessageIds\.clear\(\)/);
@@ -436,9 +437,10 @@ assert.match(sessionChangedBranch, /state\.hasLoadedMessages\s*=\s*false/);
 assert.match(sessionChangedBranch, /forceRender\s*:\s*true/);
 assert.ok(
   applySessions.indexOf("state.messages = []", applySessions.indexOf("if (sessionChanged)")) <
-    applySessions.indexOf("updateSettings({ selectedSessionId"),
-  "이전 자막 초기화는 선택 세션 설정을 다시 그리기 전에 실행돼야 합니다."
+    applySessions.indexOf("renderSessions()"),
+  "이전 자막 초기화는 새 선택을 그리기 전에 실행돼야 합니다."
 );
+assert.doesNotMatch(applySessions, /state\.settings\.selectedSessionId|updateSettings\(/);
 
 // 설정창을 조작하는 동안 자막 DOM 전체를 계속 다시 만들지 않고,
 // 닫을 때 보류된 렌더를 한 번 수행해야 합니다.
@@ -717,7 +719,7 @@ const pageHideHandlerSource = contentSource.slice(
   contentSource.indexOf('window.addEventListener("pagehide"'),
   contentSource.indexOf('window.addEventListener("pageshow"')
 );
-assert.match(pageHideHandlerSource, /if\s*\(!event\.persisted\)/);
+assert.doesNotMatch(pageHideHandlerSource, /if\s*\(!event\.persisted\)/);
 assert.match(pageHideHandlerSource, /stopLivePresence\(\)/);
 assert.match(backgroundSource, /const PRESENCE_HEARTBEAT_MS\s*=\s*60\s*\*\s*1000/);
 const beatPresenceRoom = namedFunctionSource(backgroundSource, "beatPresenceRoom");

@@ -462,19 +462,6 @@
     return keys;
   }
 
-  function koreanDayKey(timestamp) {
-    const number = Number(timestamp);
-    if (!Number.isFinite(number)) {
-      return "";
-    }
-    const shifted = new Date(number + 9 * 60 * 60 * 1000);
-    return [
-      shifted.getUTCFullYear(),
-      String(shifted.getUTCMonth() + 1).padStart(2, "0"),
-      String(shifted.getUTCDate()).padStart(2, "0")
-    ].join("-");
-  }
-
   function chooseSessionForBroadcast(sessions, broadcast) {
     const validSessions = Array.isArray(sessions)
       ? sessions.filter((session) => session && typeof session._id === "string")
@@ -495,45 +482,63 @@
       ? authorMembers
       : memberKeys(info.title);
 
-    // 방송 정보 로딩 중이거나 라이브 멤버를 확정하지 못하면 자동 연결하지
+    // 방송 정보 로딩 중이거나 멤버를 확정하지 못하면 자동 연결하지
     // 않습니다. 직접 선택은 content.js의 현재 방송 전용 경로에서 처리합니다.
-    if (!hasLiveState || (info.live === true && pageMembers.size !== 1)) {
+    if (!hasLiveState || pageMembers.size !== 1 || (info.live === false && !hasStartedAt)) {
       return null;
     }
 
     if (hasStartedAt || hasLiveState || pageMembers.size > 0) {
       let best = null;
+      const unlabelledMatches = new Map();
       for (const session of validSessions) {
         const sessionMembers = memberKeys(session.title);
         const matchesMember = [...pageMembers].some((key) => sessionMembers.has(key));
+        const title = normalizedSearchText(session.title);
+        const isWeverseSession = /위버스|ウィ[ー]?バース|(?:^|[^a-z])weverse(?:[^a-z]|$)/.test(title);
+        const isInstagramSession = /인스타|インスタ|(?:^|[^a-z])(?:instagram|insta|ig)(?:[^a-z]|$)/.test(title);
+        const unlabelledPlatform =
+          (info.platform === "weverse" || info.platform === "instagram") &&
+          !isWeverseSession && !isInstagramSession;
+        const platformMatches = info.platform === "weverse"
+          ? isWeverseSession && !isInstagramSession
+          : info.platform === "instagram"
+            ? isInstagramSession && !isWeverseSession
+            : true;
         // 시각/활동량 점수로 다른 멤버나 보관 번역이 라이브에 연결되지 않게
         // 점수를 계산하기 전에 후보를 제한합니다.
-        if (info.live === true && (session.live !== true || !matchesMember)) {
+        if (!matchesMember || (!platformMatches && !unlabelledPlatform) ||
+            (info.live === true && session.live !== true)) {
           continue;
         }
         const sessionStartedAt = Number(session.startedAt || session._creationTime);
+        let timeDistance = 0;
         let score = 0;
 
-        if (hasStartedAt && Number.isFinite(sessionStartedAt)) {
+        if (hasStartedAt) {
+          if (!Number.isFinite(sessionStartedAt)) {
+            continue;
+          }
           const differenceMinutes = Math.abs(sessionStartedAt - startedAt) / 60000;
+          timeDistance = Math.abs(sessionStartedAt - startedAt);
+          // 시간 차이는 점수로 상쇄할 수 없는 조건입니다. 기존 근접 시각
+          // 범위(3시간)만 허용하며 자정을 넘더라도 실제 경과 시간으로 판단합니다.
+          if (differenceMinutes > 180) {
+            continue;
+          }
           if (differenceMinutes <= 3) {
             score += 240 - differenceMinutes;
           } else if (differenceMinutes <= 15) {
             score += 195 - differenceMinutes;
           } else if (differenceMinutes <= 60) {
             score += 135 - differenceMinutes / 2;
-          } else if (differenceMinutes <= 180) {
-            score += 75 - differenceMinutes / 6;
-          } else if (koreanDayKey(sessionStartedAt) === koreanDayKey(startedAt)) {
-            score += 32;
           } else {
-            score -= 120;
+            score += 75 - differenceMinutes / 6;
           }
         }
 
-        if (hasLiveState) {
-          score += Boolean(session.live) === info.live ? 90 : -80;
-        }
+        // 영상이 VOD가 되어도 번역방은 진행 중일 수 있습니다. 영상/번역방의
+        // 상태 일치 여부로 다른 방송이 우선되지 않도록 별도 가감점하지 않습니다.
 
         if (matchesMember) {
           score += 72;
@@ -541,19 +546,33 @@
 
         score += Math.min(12, Number(session.messageCount || 0) / 100);
         const activity = Number(session.lastActivityAt || sessionStartedAt || 0);
+        // "260928_미유 라이브"처럼 플랫폼을 생략한 정상 제목도 허용합니다.
+        // 명시적으로 일치하는 방이 없고, 나머지 조건을 통과한 방이 하나일 때만
+        // 선택합니다. 표기 없는 후보가 여러 개면 활동량으로 추측하지 않습니다.
+        if (unlabelledPlatform) {
+          if (score >= 45) {
+            unlabelledMatches.set(session._id, session);
+          }
+          continue;
+        }
         if (
           !best ||
-          score > best.score ||
-          (score === best.score && activity > best.activity)
+          timeDistance < best.timeDistance ||
+          (timeDistance === best.timeDistance && (
+            score > best.score ||
+            (score === best.score && activity > best.activity)
+          ))
         ) {
-          best = { session, score, activity };
+          best = { session, score, activity, timeDistance };
         }
       }
 
       if (best && best.score >= 45) {
         return best.session;
       }
-      return null;
+      return unlabelledMatches.size === 1
+        ? unlabelledMatches.values().next().value
+        : null;
     }
 
     return null;

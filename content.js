@@ -24,9 +24,10 @@
     "_emiru._"
   ]);
   const STORAGE_KEY = "weverseKoreanOverlaySettingsV1";
-  // V2 저장소는 이전 영상별 수동 조정과 기준점을 적용하지 않아 새 영점에서
-  // 모든 다시보기가 0.0초로 시작하게 합니다. V1 데이터는 삭제하지 않습니다.
-  const REPLAY_ANCHORS_KEY = "weverseReplaySyncAnchorsV2";
+  // V3는 주소 대신 방송 번호로 저장합니다. 최초 읽기 때만 V2를 가져오고
+  // 원본 V2는 백업으로 남겨 두어 초기화한 설정이 되살아나지 않게 합니다.
+  const REPLAY_ANCHORS_KEY = "weverseReplaySyncAnchorsV3";
+  const LEGACY_REPLAY_ANCHORS_KEY = "weverseReplaySyncAnchorsV2";
   const TRANSLATOR_HOME = "https://cutiestreet-live-translator.vercel.app/";
   const CONVEX_URL = "https://api.cutiestreet.kro.kr";
   const SESSION_REFRESH_MS = 10000;
@@ -84,13 +85,19 @@
     lastArchiveMessageRefreshAt: 0,
     lastSessionRefreshAt: 0,
     lastPathname: location.pathname,
+    lastBroadcastSelectionKey: broadcastSelectionKey(),
     routeGeneration: 0,
     broadcastInfo: null,
     replayAnchors: {},
+    replayAnchorsRevision: 0,
+    replayAnchorsReady: false,
     recognizedLiveReplayPostIds: new Set(),
     anchorOptionsKey: null,
     adPlaying: false,
-    manualSessionPath: null,
+    manualSessionKey: null,
+    manualSessionId: null,
+    selectedSessionKey: null,
+    selectedBroadcastStart: null,
     displayedHistoryCount: 0,
     unseenSubtitleCount: 0,
     connectionState: null,
@@ -1745,6 +1752,21 @@
     return location.origin === INSTAGRAM_ORIGIN;
   }
 
+  function broadcastSelectionKey() {
+    // 같은 인스타 멤버의 새 방송도 구분하되 추적용 쿼리는 무시합니다.
+    const broadcastId = isInstagramPage()
+      ? new URLSearchParams(location.search).get("broadcast_id") || ""
+      : "";
+    return `${location.origin}${location.pathname}|${broadcastId}`;
+  }
+
+  function broadcastStartForSelection() {
+    const value = state.broadcastInfo?.startedAt;
+    return value !== null && value !== undefined && Number.isFinite(Number(value))
+      ? Number(value)
+      : null;
+  }
+
   function instagramLiveRouteMatch(route = location.pathname) {
     const match = /^\/([a-z0-9._]{1,30})\/live\/?$/i.exec(
       String(route || "")
@@ -1882,6 +1904,49 @@
       route: location.pathname,
       platform: "weverse"
     };
+  }
+
+  function guardArtistNavigation(event) {
+    if (
+      !state.privacyConsent || !isWeversePage() ||
+      !isTrustedUiEvent(event) || event.type !== "click" || event.button !== 0
+    ) {
+      return;
+    }
+    const target = event.target instanceof Element
+      ? event.target
+      : event.target?.parentElement;
+    if (!target || target === host || host.contains(target)) {
+      return;
+    }
+    // 실제 방송 상세 화면의 프로필 행만 보호합니다. 댓글 작성자, 상단 메뉴,
+    // 영상 컨트롤 및 오버레이 버튼에는 적용하지 않습니다.
+    const profiles = target.closest(
+      ".live-post-detail-layout-_-post_profiles, .media-post-detail-layout-_-post_profiles"
+    );
+    const control = target.closest('[role="button"], button, a[href]');
+    if (
+      !profiles || !control || !profiles.contains(control) ||
+      !profiles.querySelector(".media-post-profile-_-profile") ||
+      control.getAttribute("aria-disabled") === "true" || !isLiveRoute()
+    ) {
+      return;
+    }
+
+    let confirmed = false;
+    try {
+      confirmed = window.confirm(
+        "방송 화면을 나가시겠어요?\n아티스트 또는 커뮤니티 페이지로 이동합니다."
+      );
+    } catch {
+      // 확인창을 열지 못한 경우에도 실수로 방송을 떠나지 않게 합니다.
+    }
+    if (!confirmed) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    // 확인했다면 원래 이벤트를 그대로 진행합니다. 합성 클릭이나 별도 URL
+    // 이동을 만들지 않아 위버스의 기존 페이지 전환 동작을 유지합니다.
   }
 
   const HOOK_MESSAGE_SOURCE = "weverse-korean-overlay-page-hook";
@@ -2159,12 +2224,33 @@
     return clientId;
   }
 
+  function replayAnchorsWritable() {
+    if (state.replayAnchorsReady) {
+      return true;
+    }
+    setStatus("싱크 설정을 불러오지 못했습니다. 방송 페이지를 새로고침한 뒤 다시 시도해 주세요.");
+    return false;
+  }
+
+  function replayAnchorKey(value) {
+    const raw = String(value || "");
+    const canonical = /^weverse:post:([0-9]+-[0-9]+)$/.exec(raw);
+    const postId = canonical?.[1] || broadcastRouteMatch(raw)?.[2];
+    return postId ? `weverse:post:${postId}` : null;
+  }
+
+  function currentReplayAnchorKey() {
+    return isWeversePage() ? replayAnchorKey(location.pathname) : null;
+  }
+
   function normalizeReplayAnchors(rawAnchors) {
     const raw = rawAnchors && typeof rawAnchors === "object" ? rawAnchors : {};
     const normalized = {};
+    const sourceKeys = {};
     for (const [route, anchor] of Object.entries(raw)) {
+      const key = replayAnchorKey(route);
       if (
-        !/^\/[^/]+\/(?:live|media)\/[0-9]+-[0-9]+\/?$/.test(route) ||
+        !key ||
         !anchor ||
         typeof anchor !== "object" ||
         typeof anchor.sessionId !== "string" ||
@@ -2193,7 +2279,8 @@
             ) / 500
           ) * 500
         : 0;
-      normalized[route] = {
+      const calibratedAt = Number(anchor.calibratedAt);
+      const normalizedAnchor = {
         clockVersion:
           storedClockVersion === 2 || storedClockVersion === 3
             ? storedClockVersion
@@ -2206,26 +2293,42 @@
         baseTimestamp: hasManualBase ? Number(anchor.baseTimestamp) : null,
         offsetMs,
         videoTime: Math.max(0, Number(anchor.videoTime) || 0),
-        calibratedAt: Number(anchor.calibratedAt) || 0
+        calibratedAt: Number.isFinite(calibratedAt) ? Math.max(0, calibratedAt) : 0
       };
+      const previous = normalized[key];
+      // 같은 방송의 주소별 값은 최신 조정을 사용합니다. 시각이 같으면
+      // 정규 키를 우선하고, 예전 주소끼리는 순서에 무관한 결과를 유지합니다.
+      const preferredOnTie = route === key ||
+        (sourceKeys[key] !== key && route < sourceKeys[key]);
+      if (!previous || normalizedAnchor.calibratedAt > previous.calibratedAt ||
+          (normalizedAnchor.calibratedAt === previous.calibratedAt && preferredOnTie)) {
+        normalized[key] = normalizedAnchor;
+        sourceKeys[key] = route;
+      }
     }
     return normalized;
   }
 
   function readReplayAnchors() {
     return new Promise((resolve) => {
-      chrome.storage.local.get([REPLAY_ANCHORS_KEY], (result) => {
+      chrome.storage.local.get([REPLAY_ANCHORS_KEY, LEGACY_REPLAY_ANCHORS_KEY], (result) => {
         if (chrome.runtime.lastError) {
-          resolve({});
+          resolve(null);
           return;
         }
-        resolve(normalizeReplayAnchors(result?.[REPLAY_ANCHORS_KEY]));
+        const hasCurrent = Object.prototype.hasOwnProperty.call(result || {}, REPLAY_ANCHORS_KEY);
+        resolve(normalizeReplayAnchors(hasCurrent
+          ? result[REPLAY_ANCHORS_KEY]
+          : result?.[LEGACY_REPLAY_ANCHORS_KEY]));
       });
     });
   }
 
   function persistReplayAnchors() {
-    const recentEntries = Object.entries(state.replayAnchors)
+    if (!state.replayAnchorsReady) {
+      return;
+    }
+    const recentEntries = Object.entries(normalizeReplayAnchors(state.replayAnchors))
       .sort(
         (left, right) =>
           Number(right[1]?.calibratedAt || 0) - Number(left[1]?.calibratedAt || 0)
@@ -2314,6 +2417,7 @@
       !state.settingsOpen &&
       !dom.panel.hidden &&
       isLiveRoute() &&
+      state.selectedSession?.live === true &&
       isLiveTranslationMode()
     );
   }
@@ -2434,7 +2538,8 @@
   }
 
   function currentReplaySyncRecord() {
-    const record = state.replayAnchors[location.pathname];
+    const key = currentReplayAnchorKey();
+    const record = key ? state.replayAnchors[key] : null;
     if (
       !record ||
       record.sessionId !== state.selectedSession?._id
@@ -2452,14 +2557,14 @@
   }
 
   function migrateReplayClockToOnAir() {
-    const route = location.pathname;
+    const route = currentReplayAnchorKey();
     const record = state.replayAnchors[route];
     const broadcastStart = Number(state.broadcastInfo?.onAirStartAt);
     const sessionStart = Number(
       state.selectedSession?.startedAt || state.selectedSession?._creationTime
     );
     if (
-      !record ||
+      !route || !record ||
       Number(record.clockVersion) >= REPLAY_CLOCK_VERSION ||
       record.sessionId !== state.selectedSession?._id ||
       state.broadcastInfo?.exactOnAirStart !== true ||
@@ -2609,23 +2714,23 @@
           fragment.appendChild(option);
         }
         dom.replayAnchorSelect.appendChild(fragment);
-        const preferredValue = anchor?.messageId || previousValue;
+        const preferredValue = sortedMessages.some((message) => message._id === previousValue)
+          ? previousValue
+          : anchor?.messageId;
         dom.replayAnchorSelect.value = sortedMessages.some(
           (message) => message._id === preferredValue
         ) ? preferredValue : sortedMessages[0]._id;
       }
       state.anchorOptionsKey = optionsKey;
-    } else if (anchor?.messageId) {
-      dom.replayAnchorSelect.value = anchor.messageId;
     }
 
     const hasMessages = sortedMessages.length > 0;
     dom.replayAnchorSelect.disabled = !hasMessages;
     dom.saveReplayAnchorButton.disabled = !hasMessages || state.adPlaying;
     dom.resetReplayAnchorButton.disabled = !anchor;
-    const hasBroadcastStart = Number.isFinite(
-      Number(state.broadcastInfo?.onAirStartAt)
-    );
+    const broadcastStart = state.broadcastInfo?.onAirStartAt;
+    const hasBroadcastStart = broadcastStart !== null && broadcastStart !== undefined &&
+      Number.isFinite(Number(broadcastStart));
     const hasExactOnAirStart =
       hasBroadcastStart && state.broadcastInfo?.exactOnAirStart === true;
     dom.replaySyncValue.textContent = anchor
@@ -2832,17 +2937,18 @@
 
     if (state.selectedSession) {
       const isLiveSession = isLiveTranslationMode();
+      const activeLive = isLiveSession && state.selectedSession.live === true;
       dom.sessionTitle.textContent = state.selectedSession.title || "한국어 번역";
       dom.liveLabel.textContent = isLiveSession
-        ? "LIVE"
+        ? activeLive ? "LIVE" : "번역 종료"
         : state.broadcastInfo?.live
           ? "번역 종료"
           : "다시보기";
-      dom.liveLabel.classList.toggle("offline", !isLiveSession);
+      dom.liveLabel.classList.toggle("offline", !activeLive);
       dom.sourceLink.href = core.isValidSessionId(state.selectedSession._id)
         ? `${TRANSLATOR_HOME}s/${encodeURIComponent(state.selectedSession._id)}`
         : `${TRANSLATOR_HOME}archive`;
-      setConnectionState(isLiveSession ? "live" : "archive");
+      setConnectionState(activeLive ? "live" : "archive");
     } else {
       const waitingForLive = state.broadcastInfo?.live === true;
       dom.sessionTitle.textContent = waitingForLive
@@ -2983,6 +3089,7 @@
     if (
       !state.privacyConsent ||
       !core.isValidSessionId(roomId) ||
+      state.selectedSession?.live !== true ||
       !state.settings.visible ||
       !isLiveRoute() ||
       !isLiveTranslationMode()
@@ -3286,6 +3393,7 @@
     if (
       !client ||
       !session ||
+      session.live !== true ||
       !core.isValidSessionId(broadcastId) ||
       !state.settings.visible ||
       !isLiveRoute() ||
@@ -3456,16 +3564,49 @@
   ) {
     const previousSession = state.selectedSession;
     const previousSessionId = previousSession?._id || null;
+    const selectionKey = broadcastSelectionKey();
+    const broadcastStart = broadcastStartForSelection();
     state.sessions = sessions;
-    const manualSession = state.manualSessionPath === location.pathname
+    const manualSession = state.manualSessionKey === selectionKey
       ? sessions.find(
-          (session) => session._id === state.settings.selectedSessionId
+          (session) => session._id === state.manualSessionId
         ) || null
       : null;
-    state.selectedSession = manualSession || core.chooseSessionForBroadcast(
+    const previousCandidate = state.selectedSessionKey === selectionKey
+      ? sessions.find((session) => session._id === previousSessionId)
+      : null;
+    // 같은 방송이 VOD로 바뀌어도 이미 연결한 번역방은 유지합니다. 시작 시각이
+    // 새로 확인/보정되면 다시 비교하고, 멤버·플랫폼·시간 조건도 계속 검증합니다.
+    const replaySession = state.broadcastInfo?.live === false && previousCandidate &&
+      state.selectedBroadcastStart === broadcastStart &&
+      Number(previousCandidate.startedAt || previousCandidate._creationTime) ===
+        Number(previousSession.startedAt || previousSession._creationTime)
+      ? core.chooseSessionForBroadcast([previousCandidate], state.broadcastInfo)
+      : null;
+    // 현재 방송에서 이미 보던 세션만 종료 후 유지합니다. 처음 접속한 라이브에
+    // 과거 보관 번역을 대신 붙이는 경로로 사용하지 않습니다.
+    const endedSession = state.broadcastInfo?.live === true &&
+      previousCandidate?.live === false
+      ? core.chooseSessionForBroadcast(
+          [previousCandidate], {
+            ...state.broadcastInfo,
+            live: false,
+            // 인스타처럼 방송 시작 시각을 제공하지 않는 경우에도, 현재
+            // 방송에서 이미 보던 동일 세션의 종료 자막은 유지합니다.
+            startedAt: state.broadcastInfo.startedAt ??
+              previousCandidate.startedAt ?? previousCandidate._creationTime
+          }
+        )
+      : null;
+    const automaticSession = core.chooseSessionForBroadcast(
       sessions,
       state.broadcastInfo
     );
+    // 정확히 일치하는 새 라이브 번역이 생기면 그쪽으로 이어갑니다. 종료된
+    // 자막 유지는 대체할 번역이 없을 때만 사용하고 직접 선택은 계속 우선합니다.
+    state.selectedSession = manualSession || replaySession || automaticSession || endedSession;
+    state.selectedSessionKey = state.selectedSession ? selectionKey : null;
+    state.selectedBroadcastStart = state.selectedSession ? broadcastStart : null;
     migrateReplayClockToOnAir();
     const selectedSessionId = state.selectedSession?._id || null;
     syncLivePresence();
@@ -3478,7 +3619,7 @@
     );
     const archiveMetadataChanged = Boolean(
       sameSession &&
-      !isLiveTranslationMode() &&
+      !state.selectedSession?.live &&
       sessionActivityRevision(previousSession) !==
         sessionActivityRevision(state.selectedSession)
     );
@@ -3488,7 +3629,7 @@
       sessionBecameArchive ||
       archiveMetadataChanged;
 
-    if (!isLiveTranslationMode()) {
+    if (!isLiveTranslationMode() || state.selectedSession?.live !== true) {
       stopReactionsSubscription();
     }
 
@@ -3511,14 +3652,6 @@
         forceBottom: true,
         forceRender: true
       });
-    }
-
-    if (
-      state.selectedSession &&
-      core.isValidSessionId(state.selectedSession._id) &&
-      state.selectedSession._id !== state.settings.selectedSessionId
-    ) {
-      updateSettings({ selectedSessionId: state.selectedSession._id });
     }
 
     if (!state.selectedSession) {
@@ -3552,7 +3685,7 @@
       // 잠깐 비었다가 다시 나타나는 깜빡임을 만들지 않습니다.
       await requestMessagesForSelection({
         force: true,
-        forceHttp: forceHttpMessages
+        forceHttp: forceHttpMessages || sessionBecameArchive
       });
     } else if (state.selectedSession) {
       syncMessagesSubscription();
@@ -3831,6 +3964,10 @@
       setStatus(state.broadcastInfo?.live === true
         ? "이 방송의 번역을 기다리는 중 · 생성되면 자동으로 연결됩니다."
         : "일치하는 번역이 없으면 목록에서 직접 선택해 주세요.");
+      return;
+    }
+    if (isLiveTranslationMode() && state.selectedSession.live === false) {
+      setStatus(`번역 종료 · 자막 ${state.displayedHistoryCount}개`);
       return;
     }
     if (state.adPlaying) {
@@ -4240,7 +4377,11 @@
       state.messages.map((message) => message._id)
     );
     state.hasLoadedMessages = true;
-    if (!isLiveTranslationMode() && authoritative) {
+    if (hasMessageChanges) {
+      // 건수와 처음/끝 ID가 그대로여도 수정된 문장·시각을 선택 목록에 반영합니다.
+      state.anchorOptionsKey = null;
+    }
+    if ((!isLiveTranslationMode() || state.selectedSession.live !== true) && authoritative) {
       state.lastArchiveMessageRefreshAt = Date.now();
     }
     scheduleLiveRelease();
@@ -4249,7 +4390,7 @@
     if (hasMessageChanges) {
       renderMessages(newMessageIds);
     }
-    setConnectionState(isLiveTranslationMode() ? "live" : "archive");
+    setConnectionState(isLiveTranslationMode() && state.selectedSession.live === true ? "live" : "archive");
     updateMessageStatus();
   }
 
@@ -4268,7 +4409,7 @@
       return;
     }
 
-    const liveMode = isLiveTranslationMode();
+    const liveMode = isLiveTranslationMode() && state.selectedSession.live === true;
     if (!liveMode && state.hasLoadedMessages && !force) {
       const nextDisplayedCount = core.messagesThroughPlayback(
         state.messages,
@@ -4312,10 +4453,12 @@
       }
       if (
         state.messageApplyRevision !== messageRevisionAtStart ||
-        hasReadyMessagesSubscription()
+        (hasReadyMessagesSubscription() && !force)
       ) {
         return;
       }
+      // 종료 직후의 강제 전체 조회는 기존 WS 구독이 준비되어 있어도 반영합니다.
+      // 요청 이후 더 최신 메시지가 도착했다면 위 revision 검사로 제외됩니다.
       applyMessages(value, {
         force: shouldFetchFullHistory,
         authoritative: shouldFetchFullHistory,
@@ -5192,7 +5335,8 @@
   }
 
   function bindPlaybackVideo() {
-    if (location.pathname !== state.lastPathname) {
+    if (location.pathname !== state.lastPathname ||
+        broadcastSelectionKey() !== state.lastBroadcastSelectionKey) {
       return;
     }
     const context = playbackContext();
@@ -5606,6 +5750,10 @@
   }
 
   function saveReplayAnchorFromSelection() {
+    if (!replayAnchorsWritable()) {
+      return;
+    }
+    const key = currentReplayAnchorKey();
     const video = findVideoElement();
     const message = state.messages.find(
       (item) => item?._id === dom.replayAnchorSelect.value
@@ -5613,7 +5761,7 @@
     const currentTime = Number(video?.currentTime);
     const messageTimestamp = Number(message?._creationTime);
     if (
-      !state.selectedSession ||
+      !key || !state.selectedSession ||
       !isReplayTranslationMode() ||
       isAdPlaying() ||
       !Number.isFinite(currentTime) ||
@@ -5631,7 +5779,7 @@
       effectiveOffsetMs;
     state.replayAnchors = {
       ...state.replayAnchors,
-      [location.pathname]: {
+      [key]: {
         clockVersion: activeReplayClockVersion(),
         sessionId: state.selectedSession._id,
         messageId: message._id,
@@ -5651,11 +5799,15 @@
   }
 
   function resetReplayAnchor() {
-    if (!state.replayAnchors[location.pathname]) {
+    if (!replayAnchorsWritable()) {
+      return;
+    }
+    const key = currentReplayAnchorKey();
+    if (!key || !state.replayAnchors[key]) {
       return;
     }
     const nextAnchors = { ...state.replayAnchors };
-    delete nextAnchors[location.pathname];
+    delete nextAnchors[key];
     state.replayAnchors = nextAnchors;
     persistReplayAnchors();
     renderReplaySyncControls();
@@ -5664,8 +5816,12 @@
   }
 
   function setReplayOffsetMs(nextOffsetMs) {
+    if (!replayAnchorsWritable()) {
+      return;
+    }
+    const key = currentReplayAnchorKey();
     if (
-      !state.selectedSession ||
+      !key || !state.selectedSession ||
       !isReplayTranslationMode()
     ) {
       return;
@@ -5679,7 +5835,7 @@
     const existingRecord = currentReplaySyncRecord();
     state.replayAnchors = {
       ...state.replayAnchors,
-      [location.pathname]: {
+      [key]: {
         clockVersion: activeReplayClockVersion(),
         sessionId: state.selectedSession._id,
         messageId: existingRecord?.messageId || "",
@@ -5849,7 +6005,10 @@
       if (!selected) {
         return;
       }
-      state.manualSessionPath = location.pathname;
+      state.manualSessionKey = broadcastSelectionKey();
+      state.manualSessionId = selected._id;
+      state.selectedSessionKey = state.manualSessionKey;
+      state.selectedBroadcastStart = broadcastStartForSelection();
       state.selectedSession = selected;
       syncLivePresence();
       clearLiveReleaseTimer();
@@ -5866,7 +6025,6 @@
       state.unseenSubtitleCount = 0;
       state.anchorOptionsKey = null;
       resetMessageViewportState();
-      updateSettings({ selectedSessionId: selected._id });
       renderSessions();
       renderMessages(new Set(), {
         forceBottom: true,
@@ -6041,6 +6199,7 @@
     dom.messages.addEventListener("scroll", handleMessagesScroll, {
       passive: true
     });
+    window.addEventListener("click", guardArtistNavigation, true);
     document.addEventListener("click", schedulePlayerMenuAvoidance, true);
     document.addEventListener("keyup", schedulePlayerMenuAvoidance, true);
     document.addEventListener("pointerdown", noteQualityUserActivity, true);
@@ -6067,10 +6226,12 @@
 
   function handleRouteOrVisibilityTick() {
     bindPlaybackVideo();
-    if (location.pathname !== state.lastPathname) {
+    if (location.pathname !== state.lastPathname ||
+        broadcastSelectionKey() !== state.lastBroadcastSelectionKey) {
       stopLivePresence();
       stopLiveSync({ clearSessions: true });
       state.lastPathname = location.pathname;
+      state.lastBroadcastSelectionKey = broadcastSelectionKey();
       state.routeGeneration += 1;
       const staleRouteVideos = new Map(state.staleRouteVideos);
       for (const [video, source] of state.boundRouteVideos) {
@@ -6106,7 +6267,10 @@
       resetQualityAutomation({ clearRunKey: true });
       state.selectedSession = null;
       state.broadcastInfo = null;
-      state.manualSessionPath = null;
+      state.manualSessionKey = null;
+      state.manualSessionId = null;
+      state.selectedSessionKey = null;
+      state.selectedBroadcastStart = null;
       state.settingsOpen = false;
       state.messages = [];
       state.displayedHistoryCount = 0;
@@ -6203,6 +6367,8 @@
       }
     }
     if (areaName === "local" && changes[REPLAY_ANCHORS_KEY]) {
+      state.replayAnchorsRevision += 1;
+      state.replayAnchorsReady = true;
       state.replayAnchors = normalizeReplayAnchors(
         changes[REPLAY_ANCHORS_KEY].newValue
       );
@@ -6235,6 +6401,8 @@
         clearLiveReleaseTimer();
         state.sessions = [];
         state.selectedSession = null;
+        state.selectedSessionKey = null;
+        state.selectedBroadcastStart = null;
         state.messages = [];
         state.seenMessageIds.clear();
         state.hasLoadedMessages = false;
@@ -6263,6 +6431,7 @@
     ensureHostParent();
     bindUiEvents();
     const privacyConsentRevision = state.privacyConsentRevision;
+    const replayAnchorsRevision = state.replayAnchorsRevision;
     const [
       storedSettings,
       replayAnchors,
@@ -6281,7 +6450,10 @@
       })
     ]);
     state.settings = core.normalizeSettings(storedSettings);
-    state.replayAnchors = replayAnchors;
+    if (replayAnchors !== null && replayAnchorsRevision === state.replayAnchorsRevision) {
+      state.replayAnchors = replayAnchors;
+      state.replayAnchorsReady = true;
+    }
     state.reactionClientId = reactionClientId;
     if (privacyConsentRevision === state.privacyConsentRevision) {
       state.privacyConsent = privacyConsent;
@@ -6313,10 +6485,10 @@
         void refreshSessions({ forceMessages: true });
       }
     });
-    window.addEventListener("pagehide", (event) => {
-      if (!event.persisted) {
-        stopLivePresence();
-      }
+    window.addEventListener("pagehide", () => {
+      // 뒤로가기 캐시에 보관되는 경우에도 현재 방송을 떠난 것입니다.
+      // 단순 탭 숨김/PIP와 달리 집계를 종료하고 복원 시 pageshow에서 재등록합니다.
+      stopLivePresence();
       stopLiveSync({ clearSessions: true });
       clearLiveReleaseTimer();
       cancelPendingMessageRender();
