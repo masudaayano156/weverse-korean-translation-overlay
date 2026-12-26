@@ -4,6 +4,7 @@
   const PRIVACY_CONSENT_KEY = "weverseOverlayPrivacyConsentV1";
   const PRIVACY_CONSENT_AT_KEY = "weverseOverlayPrivacyConsentAtV1";
   const ANONYMOUS_CLIENT_ID_KEY = "weverseOverlayReactionClientIdV1";
+  const SETTINGS_STORAGE_KEY = "weverseKoreanOverlaySettingsV1";
   const PRIVACY_CONSENT_VERSION = 1;
   const UUID_PATTERN =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -12,6 +13,8 @@
   const acceptButton = document.getElementById("accept-button");
   const revokeButton = document.getElementById("revoke-button");
   const consentStatus = document.getElementById("consent-status");
+  const youtubeEnabledCheck = document.getElementById("youtube-enabled-check");
+  const youtubeStatus = document.getElementById("youtube-status");
 
   function setStatus(granted, message = "") {
     consentStatus.classList.toggle("active", granted);
@@ -99,4 +102,81 @@
       Number(result?.[PRIVACY_CONSENT_KEY]) === PRIVACY_CONSENT_VERSION
     );
   });
+
+  function setYouTubeStatus(enabled, message = "") {
+    if (!youtubeEnabledCheck || !youtubeStatus) {
+      return;
+    }
+    youtubeEnabledCheck.checked = enabled;
+    youtubeStatus.classList.toggle("active", enabled);
+    youtubeStatus.textContent = message || (enabled
+      ? "현재 YouTube 번역창이 켜져 있습니다. @CUTIE_STREET 라이브·다시보기에서만 표시됩니다."
+      : "현재 YouTube 번역창이 꺼져 있습니다. YouTube에서는 번역창과 열기 버튼이 모두 표시되지 않습니다.");
+  }
+
+  if (youtubeEnabledCheck && chrome.storage?.sync) {
+    let preferenceRevision = 0;
+    youtubeEnabledCheck.disabled = true;
+    chrome.storage.sync.get([SETTINGS_STORAGE_KEY], (result) => {
+      youtubeEnabledCheck.disabled = false;
+      if (preferenceRevision !== 0) return;
+      if (chrome.runtime.lastError) {
+        setYouTubeStatus(false, "YouTube 표시 설정을 확인하지 못했습니다. 이 화면을 새로고침해 주세요.");
+        return;
+      }
+      const stored = result?.[SETTINGS_STORAGE_KEY];
+      setYouTubeStatus(stored?.youtubeEnabled !== false);
+    });
+
+    youtubeEnabledCheck.addEventListener("change", (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
+      const enabled = Boolean(youtubeEnabledCheck.checked);
+      const revision = ++preferenceRevision;
+      youtubeEnabledCheck.disabled = true;
+      chrome.storage.sync.get([SETTINGS_STORAGE_KEY], (result) => {
+        if (revision !== preferenceRevision) {
+          youtubeEnabledCheck.disabled = false;
+          return;
+        }
+        if (chrome.runtime.lastError) {
+          youtubeEnabledCheck.disabled = false;
+          setYouTubeStatus(!enabled, "YouTube 설정을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+          return;
+        }
+        const existing =
+          result?.[SETTINGS_STORAGE_KEY] && typeof result[SETTINGS_STORAGE_KEY] === "object"
+            ? result[SETTINGS_STORAGE_KEY]
+            : {};
+        chrome.storage.sync.set(
+          {
+            [SETTINGS_STORAGE_KEY]: {
+              ...existing,
+              youtubeEnabled: enabled
+            }
+          },
+          () => {
+            youtubeEnabledCheck.disabled = false;
+            if (revision !== preferenceRevision) return;
+            if (chrome.runtime.lastError) {
+              setYouTubeStatus(!enabled, "YouTube 설정을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+              return;
+            }
+            setYouTubeStatus(enabled);
+          }
+        );
+      });
+    });
+
+    chrome.storage.onChanged?.addListener((changes, areaName) => {
+      if (areaName === "sync" && changes[SETTINGS_STORAGE_KEY]) {
+        preferenceRevision += 1;
+        setYouTubeStatus(changes[SETTINGS_STORAGE_KEY].newValue?.youtubeEnabled !== false);
+      }
+      if (areaName === "local" && changes[PRIVACY_CONSENT_KEY]) {
+        setStatus(Number(changes[PRIVACY_CONSENT_KEY].newValue) === PRIVACY_CONSENT_VERSION);
+      }
+    });
+  }
 })();

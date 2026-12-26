@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Weverse·Instagram 한국어 라이브 번역 오버레이",
-  "version": "1.15.15",
-  "description": "큐티스트리트 인간 번역기의 공개 번역을 Weverse와 Instagram 라이브 화면에 표시합니다.",
+  "name": "Weverse·Instagram·YouTube 한국어 라이브 번역 오버레이",
+  "version": "1.16.1",
+  "description": "큐티스트리트 인간 번역기의 공개 번역을 Weverse, Instagram, CUTIE STREET YouTube 라이브 화면에 표시합니다.",
   "permissions": [
     "storage"
   ],
   "host_permissions": [
     "https://weverse.io/*",
     "https://www.instagram.com/*",
+    "https://www.youtube.com/*",
     "https://api.cutiestreet.kro.kr/*"
   ],
   "background": {
@@ -54,8 +55,19 @@
     },
     {
       "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "youtube-page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
         "https://weverse.io/*",
-        "https://www.instagram.com/*"
+        "https://www.instagram.com/*",
+        "https://www.youtube.com/*"
       ],
       "js": [
         "vendor/convex.js",
@@ -81,7 +93,8 @@
       ],
       "matches": [
         "https://weverse.io/*",
-        "https://www.instagram.com/*"
+        "https://www.instagram.com/*",
+        "https://www.youtube.com/*"
       ]
     }
   ]

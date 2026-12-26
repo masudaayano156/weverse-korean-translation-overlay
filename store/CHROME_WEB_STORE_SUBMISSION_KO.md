@@ -1,11 +1,11 @@
 # Chrome 웹 스토어 등록용 입력 자료
 
-이 문서는 Chrome 웹 스토어 개발자 대시보드의 각 칸에 그대로 옮겨 적을 수 있도록 작성했습니다. 현재 로컬 패키지 버전은 `1.15.15`이며, 심사 중인 패키지는 자동으로 변경되지 않습니다.
+이 문서는 Chrome 웹 스토어 개발자 대시보드의 각 칸에 그대로 옮겨 적을 수 있도록 작성했습니다. 현재 로컬 패키지 버전은 `1.16.1`이며, 심사 중인 패키지는 자동으로 변경되지 않습니다.
 
 ## 기본 정보
 
-- 확장프로그램 이름: `Weverse·Instagram 한국어 번역 오버레이`
-- 요약 설명: `Weverse와 CUTIE STREET 멤버의 Instagram 라이브에서 공개 인간 번역을 실시간 자막으로 표시합니다.`
+- 확장프로그램 이름: `Weverse·Instagram·YouTube 한국어 라이브 번역 오버레이`
+- 요약 설명: `큐티스트리트 인간 번역기의 공개 번역을 Weverse, Instagram, CUTIE STREET YouTube 라이브 화면에 표시합니다.`
 - 기본 언어: `한국어`
 - 카테고리 권장값: `접근성(Accessibility)`
 - 홈페이지: `https://github.com/masudaayano156/weverse-korean-translation-overlay`
@@ -14,12 +14,14 @@
 
 ## 자세한 설명
 
-Weverse·Instagram 한국어 번역 오버레이는 번역자분들이 작성하는 CUTIE STREET 공개 한국어 번역을 지원되는 라이브와 다시보기 화면에 자막처럼 표시하는 비공식 팬 제작 확장프로그램입니다.
+Weverse·Instagram·YouTube 한국어 라이브 번역 오버레이는 번역자분들이 작성하는 CUTIE STREET 공개 한국어 번역을 지원되는 라이브와 다시보기 화면에 자막처럼 표시하는 비공식 팬 제작 확장프로그램입니다.
 
 주요 기능:
 
 - Weverse 라이브와 다시보기의 공개 한국어 번역 자동 연결
 - CUTIE STREET 멤버 8명의 Instagram 라이브 지원
+- CUTIE STREET 공식 YouTube 채널(@CUTIE_STREET) 라이브·시작 대기·다시보기 지원
+- YouTube 방송 날짜(한국 시간) 기준 번역 자동 연결과 YouTube 번역창 전용 켜기·끄기
 - WebSocket 실시간 자막과 연결 실패 시 안전한 HTTP 대체 연결
 - 0.5초·1초·5초 단위 자막 싱크 조절과 방송별 다시보기 싱크 저장
 - 번역창 위치·크기·글씨·색상·테두리·투명도 설정
@@ -30,13 +32,13 @@ Weverse·Instagram 한국어 번역 오버레이는 번역자분들이 작성하
 
 Instagram 라이브 지원 계정: `@kana.sii.i`, `@nagisa_manabe`, `@fuuuuu_ri`, `@m_ayano26`, `@pa___.ru`, `@aika.sano_official`, `@miyu_.0913`, `@_emiru._`
 
-이 확장프로그램은 번역을 직접 생성하지 않으며, 공개 인간 번역을 영상 화면에 연결해서 보여 줍니다. Weverse, Instagram, HYBE, Meta 또는 CUTIE STREET의 공식 제품이 아닙니다.
+이 확장프로그램은 번역을 직접 생성하지 않으며, 공개 인간 번역을 영상 화면에 연결해서 보여 줍니다. Weverse, Instagram, YouTube, HYBE, Meta, Google 또는 CUTIE STREET의 공식 제품이 아닙니다.
 
-첫 설치 후 개인정보 안내 화면에서 사용자가 동의해야 번역 서버에 연결됩니다. Weverse·Instagram 로그인 정보, 쿠키, 댓글, DM, 번역 작성 권한은 읽지 않습니다. 개인정보 처리 범위는 공개된 개인정보처리방침에서 확인할 수 있습니다.
+첫 설치 후 개인정보 안내 화면에서 사용자가 동의해야 번역 서버에 연결됩니다. Weverse·Instagram·YouTube 로그인 정보, 쿠키, 댓글, DM, 번역 작성 권한은 읽지 않습니다. 개인정보 처리 범위는 공개된 개인정보처리방침에서 확인할 수 있습니다.
 
 ## 단일 목적 설명
 
-`지원되는 Weverse 및 Instagram 방송에 공개 인간 번역을 실시간 자막 오버레이로 표시하고, 그 자막의 싱크와 화면 표시를 사용자가 조절할 수 있게 하는 것입니다.`
+`지원되는 Weverse·Instagram·YouTube 방송에 공개 인간 번역을 실시간 자막 오버레이로 표시하고, 그 자막의 싱크와 화면 표시를 사용자가 조절할 수 있게 하는 것입니다.`
 
 ## 권한 사용 사유
 
@@ -51,6 +53,10 @@ Instagram 라이브 지원 계정: `@kana.sii.i`, `@nagisa_manabe`, `@fuuuuu_ri`
 ### https://www.instagram.com/*
 
 `지원되는 CUTIE STREET 멤버의 Instagram 라이브 주소와 공개 계정 이름·영상 위치를 확인하고 번역 자막을 표시하기 위해 필요합니다. 로그인 정보, 쿠키, 댓글, DM은 읽지 않습니다.`
+
+### https://www.youtube.com/*
+
+`YouTube에서 페이지를 새로고침하지 않고 영상이 바뀌어도 CUTIE STREET 공식 채널의 라이브·시작 대기·다시보기를 구분하고 해당 플레이어 위에 자막을 표시하기 위해 필요합니다. 동의 후 브라우저에서 영상 ID·공개 채널 ID·라이브 여부를 확인하고, 지원 방송의 날짜·제목·시작 시각으로 번역을 연결합니다. 영상 주소·제목·채널 ID는 번역 서버로 전송하지 않으며, 옵션에서 YouTube 번역창을 끌 수 있습니다.`
 
 ### https://api.cutiestreet.kro.kr/*
 
@@ -97,12 +103,12 @@ Instagram 라이브 지원 계정: `@kana.sii.i`, `@nagisa_manabe`, `@fuuuuu_ri`
 - 지역: 특별한 제한이 없다면 `All regions`
 - 가격: `Free`
 - 인앱 결제: `없음`
-- 공식 관계: Weverse·Instagram 공식 제품이 아니라는 설명 유지
+- 공식 관계: Weverse·Instagram·YouTube 공식 제품이 아니라는 설명 유지
 
 ## 심사자 테스트 안내 — 영문 입력 권장
 
 ```text
-Purpose: This extension overlays public human-written Korean translations on supported Weverse broadcasts and live streams from eight specified CUTIE STREET Instagram accounts.
+Purpose: This extension overlays public human-written Korean translations on supported Weverse broadcasts, live streams from eight CUTIE STREET Instagram accounts, and streams and replays on the official CUTIE STREET YouTube channel.
 
 No test account or credentials are required for the public Weverse replay below.
 
@@ -114,9 +120,11 @@ No test account or credentials are required for the public Weverse replay below.
 5. Use the gear button to inspect display, transparency, synchronization, layout lock, video-click priority, and highest-quality settings.
 6. Scroll the subtitle history upward to see the “latest subtitle” button.
 7. Live presence and reaction buttons are intentionally available only while the matched translation session is live. Instagram overlays are intentionally limited to the eight account handles listed in the store description, and require one of those accounts to be live.
-8. Open the extension options page to revoke consent. The overlay immediately disconnects and deletes its locally stored anonymous ID.
+8. Open https://www.youtube.com/@CUTIE_STREET/streams and choose an available live stream or replay. The overlay looks for a translation by Korean broadcast date. Without a matching public translation, a waiting or manual selection message is expected. Regular uploads and other channels should show no overlay.
+9. Turn off YouTube in extension options and check that both the overlay and its restore button disappear. Enable it again on a supported video using the toolbar icon or Alt+Shift+K.
+10. Open the extension options page to revoke consent. The overlay immediately disconnects and deletes its locally stored anonymous ID.
 
-The extension never requests or reads Weverse/Instagram passwords, cookies, authentication tokens, comments, DMs, or the translator site's authoring token. All executable code, including the Convex client, is bundled locally; network responses are data only.
+The extension never requests or reads Weverse/Instagram/YouTube passwords, cookies, authentication tokens, comments, DMs, or the translator site's authoring token. All executable code, including the Convex client, is bundled locally; network responses are data only.
 ```
 
 ## 업로드 이미지
@@ -128,18 +136,12 @@ The extension never requests or reads Weverse/Instagram passwords, cookies, auth
 - 작은 홍보 이미지: `store/assets/promo-small-440x280.jpg`
 - 대형 홍보 이미지(선택): `store/assets/promo-marquee-1400x560.jpg`
 
-## 제출 전에 본인이 해야 하는 항목
+## 기존 항목 업데이트
 
-1. Chrome 웹 스토어 개발자 계정 등록과 2단계 인증
-2. 최초 등록비 결제
-3. 실제 상황에 맞는 Trader/Non-Trader 법적 신분 선택
-4. 이 문서의 내용을 대시보드 각 탭에 입력
-5. `dist/weverse-instagram-korean-overlay-v1.15.15-chrome-web-store.zip` 업로드
-6. 생성된 이미지를 등록하고 미리보기에서 잘림 여부 확인
-7. 미등록 시험 설치 후 최종 `Submit for Review` 클릭
-8. 제공받은 방송 캡처를 스토어 홍보에 사용할 권한이 있는지 게시자가 최종 확인
-
-계정 비밀번호, 결제 정보, 법적 신분 확인과 최종 제출은 저장소 소유자가 직접 해야 합니다.
+1. 기존 항목의 **패키지 → 새 패키지 업로드**에서 `dist/weverse-instagram-korean-overlay-v1.16.1-chrome-web-store.zip`을 선택합니다.
+2. 스토어 설명과 심사자 테스트 안내에 공식 YouTube 채널 지원 범위를 반영합니다.
+3. 개인정보 보호 탭의 호스트 권한 사용 근거에 위의 YouTube 설명을 추가하고 공개 개인정보처리방침 링크를 확인합니다.
+4. 게시 범위와 자동 게시 여부를 확인한 뒤 **제출하여 검토받기**를 누릅니다.
 
 ## 공식 안내 링크
 

@@ -39,10 +39,17 @@ function testPrivacyOptions() {
     ["agreement-check", fakeElement()],
     ["accept-button", fakeElement()],
     ["revoke-button", fakeElement()],
-    ["consent-status", fakeElement()]
+    ["consent-status", fakeElement()],
+    ["youtube-enabled-check", fakeElement()],
+    ["youtube-status", fakeElement()]
   ]);
   elements.get("accept-button").disabled = true;
+  elements.get("youtube-enabled-check").checked = true;
   const storedValues = {};
+  const syncValues = {
+    weverseKoreanOverlaySettingsV1: { fontSize: 20, position: "top-left" }
+  };
+  let syncStorageListener = null;
   const removedKeys = [];
   const context = {
     Date,
@@ -70,6 +77,20 @@ function testPrivacyOptions() {
               delete storedValues[key];
             }
             callback();
+          }
+        },
+        sync: {
+          get(keys, callback) {
+            callback(Object.fromEntries(keys.map((key) => [key, syncValues[key]])));
+          },
+          set(values, callback) {
+            Object.assign(syncValues, values);
+            callback();
+          }
+        },
+        onChanged: {
+          addListener(listener) {
+            syncStorageListener = listener;
           }
         }
       }
@@ -114,6 +135,32 @@ function testPrivacyOptions() {
   ]));
   assert.equal(storedValues.weverseOverlayReactionClientIdV1, undefined);
   assert.match(status.textContent, /동의를 철회/);
+
+  const ytCheck = elements.get("youtube-enabled-check");
+  const ytStatus = elements.get("youtube-status");
+  assert.equal(ytCheck.checked, true);
+  assert.match(ytStatus.textContent, /켜져 있습니다/);
+  ytCheck.checked = false;
+  ytCheck.dispatch("change", false);
+  assert.equal(
+    syncValues.weverseKoreanOverlaySettingsV1.youtubeEnabled,
+    undefined,
+    "합성 이벤트로 YouTube 설정을 바꾸면 안 됩니다."
+  );
+  ytCheck.dispatch("change", true);
+  assert.equal(syncValues.weverseKoreanOverlaySettingsV1.youtubeEnabled, false);
+  assert.equal(
+    syncValues.weverseKoreanOverlaySettingsV1.fontSize,
+    20,
+    "기존 표시 설정을 덮어쓰면 안 됩니다."
+  );
+  assert.match(ytStatus.textContent, /꺼져 있습니다/);
+  syncStorageListener(
+    { weverseKoreanOverlaySettingsV1: { newValue: { youtubeEnabled: true } } },
+    "sync"
+  );
+  assert.equal(ytCheck.checked, true);
+  assert.match(ytStatus.textContent, /켜져 있습니다/);
 }
 
 function testIdentityBridgeConsentGate() {

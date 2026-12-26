@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $distRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "dist"))
@@ -22,6 +22,7 @@ $files = @(
   "core.js",
   "identity-bridge.js",
   "page-hook.js",
+  "youtube-page-hook.js",
   "privacy.html",
   "privacy.css",
   "privacy.js",

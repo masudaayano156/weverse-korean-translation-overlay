@@ -15,7 +15,8 @@ const PRIVACY_CONSENT_KEY = "weverseOverlayPrivacyConsentV1";
 const PRIVACY_CONSENT_VERSION = 1;
 const ALLOWED_CONTENT_ORIGINS = new Set([
   "https://weverse.io",
-  "https://www.instagram.com"
+  "https://www.instagram.com",
+  "https://www.youtube.com"
 ]);
 const ALLOWED_QUERY_PATHS = new Set([
   "sessions:live",

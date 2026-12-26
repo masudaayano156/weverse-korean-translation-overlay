@@ -13,6 +13,10 @@
 
   const WEVERSE_ORIGIN = "https://weverse.io";
   const INSTAGRAM_ORIGIN = "https://www.instagram.com";
+  const YOUTUBE_ORIGIN = "https://www.youtube.com";
+  const YOUTUBE_CHANNEL_ID = "UCEz-AFAg3EUKsxraad1puQA";
+  const YOUTUBE_CHANNEL_HANDLE = "@cutie_street";
+  const YOUTUBE_VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
   const INSTAGRAM_MEMBER_HANDLES = new Set([
     "aika.sano_official",
     "nagisa_manabe",
@@ -85,7 +89,10 @@
     lastArchiveMessageRefreshAt: 0,
     lastSessionRefreshAt: 0,
     lastPathname: location.pathname,
-    lastBroadcastSelectionKey: broadcastSelectionKey(),
+    lastBroadcastSelectionKey: null,
+    youtubeProbeId: null,
+    settingsRevision: 0,
+    settingsReady: false,
     routeGeneration: 0,
     broadcastInfo: null,
     replayAnchors: {},
@@ -150,6 +157,7 @@
     playerMenuObserverRoot: null
   };
 
+  state.lastBroadcastSelectionKey = broadcastSelectionKey();
   const host = document.createElement("div");
   host.id = "weverse-korean-translation-overlay-host";
   // 페이지 스크립트가 오버레이 내부 컨트롤을 찾아 합성 이벤트를
@@ -1445,7 +1453,7 @@
               <li>접속자 중복 방지용 무작위 익명 번호와 선택한 리액션</li>
               <li>브라우저에 저장되는 자막 표시·싱크 설정</li>
             </ul>
-            <p>Weverse·Instagram 로그인 정보, 쿠키, 댓글, DM, 번역 작성 권한은 읽거나 전송하지 않습니다.</p>
+            <p>Weverse·Instagram·YouTube 로그인 정보, 쿠키, 댓글, DM, 번역 작성 권한은 읽거나 전송하지 않습니다.</p>
             <button id="privacy-open-button" class="privacy-open-button" type="button">전체 안내 열기 · 새 탭에서 동의</button>
           </div>
 
@@ -1575,6 +1583,14 @@
                 <span>항상 가능한 최고 화질</span>
               </label>
               <div class="quality-help">켜면 방송마다 1080p처럼 제공되는 해상도 중 가장 높은 값을 자동 선택합니다. 데이터 사용량이 늘 수 있습니다.</div>
+            </div>
+
+            <div id="youtube-enabled-section" class="setting-section">
+              <label class="check-label">
+                <input id="youtube-enabled" type="checkbox" checked>
+                <span>YouTube 번역창 사용 (@CUTIE_STREET)</span>
+              </label>
+              <div class="quality-help">끄면 YouTube에서 번역창과 다시 열기 버튼이 모두 표시되지 않습니다. 툴바 아이콘·Alt+Shift+K 또는 확장프로그램 옵션에서 다시 켤 수 있습니다.</div>
             </div>
 
             <div class="setting-section check-grid">
@@ -1722,6 +1738,7 @@
     showTextOutline: shadow.getElementById("show-text-outline"),
     highestQualitySection: shadow.getElementById("highest-quality-section"),
     preferHighestQuality: shadow.getElementById("prefer-highest-quality"),
+    youtubeEnabled: shadow.getElementById("youtube-enabled"),
     layoutLocked: shadow.getElementById("layout-locked"),
     videoClickPriority: shadow.getElementById("video-click-priority"),
     resetButton: shadow.getElementById("reset-button"),
@@ -1753,7 +1770,11 @@
   }
 
   function broadcastSelectionKey() {
-    // 같은 인스타 멤버의 새 방송도 구분하되 추적용 쿼리는 무시합니다.
+    // 같은 인스타 멤버의 새 방송과 YouTube 영상 전환도 구분하되 추적용 쿼리는 무시합니다.
+    if (location.origin === "https://www.youtube.com") {
+      const videoId = currentYouTubeVideoId() || "";
+      return `${location.origin}${location.pathname}|${videoId}`;
+    }
     const broadcastId = isInstagramPage()
       ? new URLSearchParams(location.search).get("broadcast_id") || ""
       : "";
@@ -1776,9 +1797,90 @@
       : null;
   }
 
+  function isYouTubePage() {
+    return location.origin === YOUTUBE_ORIGIN;
+  }
+
+  function youtubeChannelLiveShortcutMatch(route = location.pathname) {
+    const path = String(route || "").replace(/\/$/, "");
+    return path.toLowerCase() === "/" + YOUTUBE_CHANNEL_HANDLE + "/live" ||
+      path === "/channel/" + YOUTUBE_CHANNEL_ID + "/live";
+  }
+
+  function activeYouTubeWatch() {
+    return document.querySelector?.("ytd-watch-flexy:not([hidden])[video-id]") || null;
+  }
+
+  function youtubeWatchVideoId(route = location.pathname, search = location.search) {
+    const path = String(route || "");
+    if (path === "/watch") {
+      const videoId = new URLSearchParams(String(search || "")).get("v") || "";
+      return YOUTUBE_VIDEO_ID_PATTERN.test(videoId) ? videoId : null;
+    }
+    const liveMatch = /^\/live\/([a-zA-Z0-9_-]{11})(?:\/|$)/.exec(path);
+    return liveMatch ? liveMatch[1] : null;
+  }
+
+  function currentYouTubeVideoId() {
+    const urlVideoId = youtubeWatchVideoId();
+    if (urlVideoId) {
+      return urlVideoId;
+    }
+    if (!youtubeChannelLiveShortcutMatch()) return null;
+    const id = activeYouTubeWatch()?.getAttribute("video-id") || "";
+    return YOUTUBE_VIDEO_ID_PATTERN.test(id) ? id : null;
+  }
+
+  function isYouTubeWatchLikeRoute() {
+    return Boolean(youtubeWatchVideoId() || youtubeChannelLiveShortcutMatch());
+  }
+
+  function readYouTubeDomInfo() {
+    const videoId = currentYouTubeVideoId();
+    const watch = activeYouTubeWatch();
+    if (!videoId || !watch || watch.getAttribute("video-id") !== videoId) return null;
+    // 제목/설명에 있는 링크나 미리보기는 채널 소유자의 근거가 될 수 없습니다.
+    const ownerLinks = watch.querySelectorAll(
+      "ytd-watch-metadata #owner a[href], ytd-video-owner-renderer a[href]"
+    );
+    const isCutieStreet = [...ownerLinks].some((link) => {
+      try {
+        const url = new URL(link.getAttribute("href"), YOUTUBE_ORIGIN);
+        const path = url.pathname.replace(/\/$/, "");
+        return url.origin === YOUTUBE_ORIGIN && (
+          path.toLowerCase() === "/" + YOUTUBE_CHANNEL_HANDLE ||
+          path === "/channel/" + YOUTUBE_CHANNEL_ID
+        );
+      } catch {
+        return false;
+      }
+    });
+    if (!isCutieStreet) return null;
+    const player = document.getElementById("movie_player");
+    const live = Boolean(player?.classList.contains("ytp-live") ||
+      [...(player?.querySelectorAll(".ytp-live-badge") || [])].some(isVisiblePlayerControl));
+    if (!live) return null;
+    return { videoId, isCutieStreet, isLiveContent: true, isLive: true,
+      title: watch.querySelector("ytd-watch-metadata h1, #title h1")?.textContent?.trim() || "" };
+  }
+
+  function isYouTubeLiveRoute() {
+    const videoId = currentYouTubeVideoId();
+    if (!videoId) return false;
+    const watchId = activeYouTubeWatch()?.getAttribute("video-id");
+    if (watchId && watchId !== videoId) return false;
+    const hooked = hookedYouTubeVideos.get(videoId);
+    if (hooked) return hooked.isCutieStreet === true && hooked.isLiveContent === true;
+    return Boolean(readYouTubeDomInfo());
+  }
+
   function isLiveRoute() {
     if (isInstagramPage()) {
       return Boolean(instagramLiveRouteMatch());
+    }
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      return state.privacyConsent && state.settingsReady &&
+        state.settings.youtubeEnabled !== false && isYouTubeLiveRoute();
     }
     const match = broadcastRouteMatch();
     if (!match) {
@@ -1827,6 +1929,31 @@
         live: true,
         route: location.pathname,
         platform: "instagram"
+      };
+    }
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      const metadata = hookedYouTubeVideos.get(currentYouTubeVideoId());
+      const domInfo = metadata ? null : readYouTubeDomInfo();
+      const video = findVideoElement();
+      const duration = Number(video?.duration);
+      const playerLive = document.getElementById("movie_player")?.classList.contains("ytp-live");
+      const live = domInfo?.isLive === true || playerLive || duration === Infinity
+        ? true
+        : Number.isFinite(duration) && duration > 0
+          ? false
+          : null;
+      return {
+        startedAt: null,
+        publishedAt: null,
+        onAirStartAt: null,
+        exactOnAirStart: false,
+        liveToVod: false,
+        videoType: live === true ? "LIVE" : live === false ? "VOD" : "",
+        title: domInfo?.title || "CUTIE STREET YouTube 라이브",
+        author: "CUTIE STREET",
+        live,
+        route: broadcastSelectionKey(),
+        platform: "youtube"
       };
     }
     const rawLines = String(document.body?.innerText || "")
@@ -1950,10 +2077,13 @@
   }
 
   const HOOK_MESSAGE_SOURCE = "weverse-korean-overlay-page-hook";
+  const YOUTUBE_HOOK_MESSAGE_SOURCE = "weverse-korean-overlay-youtube-hook";
   const HOOK_REQUEST_SOURCE = "weverse-korean-overlay-content";
   const HOOK_REQUEST_TYPE = "request-timing";
+  const YOUTUBE_HOOK_REQUEST_TYPE = "request-youtube-info";
   const HOOK_PRIVACY_TYPE = "privacy-consent";
   const hookedTimings = new Map();
+  const hookedYouTubeVideos = new Map();
 
   function postIdFromRoute(route) {
     return broadcastRouteMatch(route)?.[2] || null;
@@ -1961,6 +2091,20 @@
 
   function requestHookedTiming() {
     if (!state.privacyConsent) {
+      return;
+    }
+    if (isYouTubePage()) {
+      if (!state.settingsReady || !state.settings.youtubeEnabled || !isYouTubeWatchLikeRoute()) {
+        return;
+      }
+      window.postMessage(
+        {
+          source: HOOK_REQUEST_SOURCE,
+          type: YOUTUBE_HOOK_REQUEST_TYPE,
+          videoId: currentYouTubeVideoId() || ""
+        },
+        location.origin
+      );
       return;
     }
     const postId = postIdFromRoute(location.pathname);
@@ -1978,14 +2122,15 @@
   }
 
   function notifyPageHookPrivacyConsent() {
-    if (!isWeversePage()) {
+    if (!isWeversePage() && !isYouTubePage()) {
       return;
     }
     window.postMessage(
       {
         source: HOOK_REQUEST_SOURCE,
         type: HOOK_PRIVACY_TYPE,
-        granted: state.privacyConsent
+        granted: state.privacyConsent && (!isYouTubePage() || state.settingsReady),
+        ...(isYouTubePage() ? { youtubeEnabled: state.settings.youtubeEnabled } : {})
       },
       location.origin
     );
@@ -1993,6 +2138,31 @@
 
   function currentBroadcastInfo() {
     const info = readBroadcastInfo();
+    if (isYouTubePage()) {
+      const videoId = currentYouTubeVideoId();
+      const hooked = videoId ? hookedYouTubeVideos.get(videoId) : null;
+      if (!hooked || hooked.isCutieStreet !== true) {
+        return info;
+      }
+      const hasStart = Number.isFinite(hooked.startTimestamp) && hooked.startTimestamp > 0;
+      const ended = Number.isFinite(hooked.endTimestamp) && hooked.endTimestamp > 0;
+      const live = ended ? false :
+        hooked.isLive || hooked.isLiveNow || hooked.isUpcoming ? true : info.live;
+      const startTimestamp = hasStart ? hooked.startTimestamp : null;
+      return {
+        ...info,
+        startedAt: startTimestamp,
+        publishedAt: startTimestamp,
+        onAirStartAt: startTimestamp,
+        exactOnAirStart: hasStart,
+        isUpcoming: !ended && hooked.isUpcoming === true,
+        liveToVod: live === false,
+        videoType: live === true ? "LIVE" : live === false ? "VOD" : "",
+        title: hooked.title || info.title,
+        author: hooked.author || info.author,
+        live
+      };
+    }
     const postId = postIdFromRoute(location.pathname);
     const timing = postId ? hookedTimings.get(postId) : null;
     if (!timing) {
@@ -2019,7 +2189,102 @@
       return;
     }
     const data = event.data;
-    if (!state.privacyConsent || !data || data.source !== HOOK_MESSAGE_SOURCE) {
+    if (!state.privacyConsent || !data) {
+      return;
+    }
+    if (isYouTubePage() && data.source === YOUTUBE_HOOK_MESSAGE_SOURCE) {
+      const videoId = typeof data.videoId === "string" ? data.videoId : "";
+      if (!YOUTUBE_VIDEO_ID_PATTERN.test(videoId)) {
+        return;
+      }
+      if (data.probeId) {
+        if (data.probeId !== state.youtubeProbeId) return;
+        state.youtubeProbeId = null;
+        if (data.eligible === true && videoId === currentYouTubeVideoId() &&
+            state.settings.youtubeEnabled === false) {
+          updateSettings({ youtubeEnabled: true, visible: true });
+          setStatus("YouTube 번역창을 다시 켰습니다.");
+        }
+        return;
+      }
+      if (!state.settingsReady || !state.settings.youtubeEnabled) return;
+      const isCutieStreet = data.isCutieStreet === true;
+      const earliest = Date.UTC(2018, 0, 1);
+      const latest = Date.now() + 365 * 24 * 60 * 60 * 1000;
+      const startTimestamp = Number(data.startTimestamp);
+      const endTimestamp = Number(data.endTimestamp);
+      const normalized = isCutieStreet
+        ? {
+            videoId,
+            isCutieStreet: true,
+            isLiveContent: data.isLiveContent === true,
+            isLive: data.isLive === true,
+            isLiveNow: data.isLiveNow === true,
+            isUpcoming: data.isUpcoming === true,
+            startTimestamp:
+              Number.isFinite(startTimestamp) && startTimestamp >= earliest && startTimestamp <= latest
+                ? startTimestamp
+                : null,
+            endTimestamp:
+              Number.isFinite(endTimestamp) && endTimestamp >= earliest && endTimestamp <= latest
+                ? endTimestamp
+                : null,
+            title: String(data.title || "").slice(0, 300),
+            author: String(data.author || "CUTIE STREET").slice(0, 120)
+          }
+        : {
+            videoId,
+            isCutieStreet: false
+          };
+      const previous = hookedYouTubeVideos.get(videoId);
+      const changed =
+        !previous ||
+        previous.isCutieStreet !== normalized.isCutieStreet ||
+        previous.isLiveContent !== normalized.isLiveContent ||
+        previous.isLive !== normalized.isLive ||
+        previous.isLiveNow !== normalized.isLiveNow ||
+        previous.isUpcoming !== normalized.isUpcoming ||
+        previous.startTimestamp !== normalized.startTimestamp ||
+        previous.endTimestamp !== normalized.endTimestamp ||
+        previous.title !== normalized.title ||
+        previous.author !== normalized.author;
+      hookedYouTubeVideos.delete(videoId);
+      hookedYouTubeVideos.set(videoId, normalized);
+      while (hookedYouTubeVideos.size > 20) {
+        hookedYouTubeVideos.delete(hookedYouTubeVideos.keys().next().value);
+      }
+      if (!changed || videoId !== currentYouTubeVideoId()) return;
+      if (broadcastSelectionKey() !== state.lastBroadcastSelectionKey) {
+        handleRouteOrVisibilityTick();
+        return;
+      }
+      if (!normalized.isCutieStreet || !normalized.isLiveContent) {
+        clearLiveReleaseTimer();
+        stopLivePresence();
+        stopLiveSync({ clearSessions: true });
+        bindPlaybackVideo();
+        dom.panel.hidden = true;
+        dom.restoreButton.hidden = true;
+        return;
+      }
+      state.broadcastInfo = currentBroadcastInfo();
+      if (liveSync.lastSessions) {
+        void handleSessionsPush(liveSync.lastSessions, {
+          forceMessages: true
+        });
+      }
+      applySettingsToUi();
+      if (state.settings.visible && isLiveRoute()) {
+        void refreshSessions({ forceMessages: true });
+      } else {
+        stopLivePresence();
+        stopLiveSync({ clearSessions: true });
+      }
+      renderReplaySyncControls();
+      syncMessagesToPlayback({ force: true, forceBottom: false });
+      return;
+    }
+    if (!isWeversePage() || data.source !== HOOK_MESSAGE_SOURCE) {
       return;
     }
     const postId = typeof data.postId === "string" ? data.postId : "";
@@ -2083,7 +2348,7 @@
     return new Promise((resolve) => {
       chrome.storage.sync.get([STORAGE_KEY], (result) => {
         if (chrome.runtime.lastError) {
-          resolve(null);
+          resolve({ ...core.DEFAULT_SETTINGS, youtubeEnabled: false });
           return;
         }
         resolve(result ? result[STORAGE_KEY] : null);
@@ -2236,11 +2501,22 @@
     const raw = String(value || "");
     const canonical = /^weverse:post:([0-9]+-[0-9]+)$/.exec(raw);
     const postId = canonical?.[1] || broadcastRouteMatch(raw)?.[2];
-    return postId ? `weverse:post:${postId}` : null;
+    if (postId) {
+      return `weverse:post:${postId}`;
+    }
+    const youtubeCanonical = /^youtube:video:([a-zA-Z0-9_-]{11})$/.exec(raw);
+    return youtubeCanonical ? `youtube:video:${youtubeCanonical[1]}` : null;
   }
 
   function currentReplayAnchorKey() {
-    return isWeversePage() ? replayAnchorKey(location.pathname) : null;
+    if (isWeversePage()) {
+      return replayAnchorKey(location.pathname);
+    }
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      const videoId = currentYouTubeVideoId();
+      return videoId ? `youtube:video:${videoId}` : null;
+    }
+    return null;
   }
 
   function normalizeReplayAnchors(rawAnchors) {
@@ -2354,11 +2630,16 @@
   function updateSettings(patch, { persist = true } = {}) {
     const previousSettings = state.settings;
     state.settings = core.normalizeSettings({ ...state.settings, ...patch });
+    if (previousSettings.youtubeEnabled !== state.settings.youtubeEnabled && isYouTubePage()) {
+      syncYouTubePreference();
+    }
     const contentStructureChanged =
       previousSettings.showTime !== state.settings.showTime ||
       previousSettings.showTranslator !== state.settings.showTranslator;
     applySettingsToUi({ renderContent: contentStructureChanged });
-    if (persist) {
+    if (persist && Object.hasOwn(patch, "youtubeEnabled")) {
+      persistSettingsNow();
+    } else if (persist) {
       persistSettingsSoon();
     }
   }
@@ -2413,6 +2694,7 @@
   function liveReactionsEnabled() {
     return Boolean(
       state.privacyConsent &&
+      !state.broadcastInfo?.isUpcoming &&
       state.settings.visible &&
       !state.settingsOpen &&
       !dom.panel.hidden &&
@@ -2551,7 +2833,7 @@
 
   function activeReplayClockVersion() {
     return state.broadcastInfo?.exactOnAirStart === true &&
-      Number.isFinite(Number(state.broadcastInfo?.onAirStartAt))
+      Number.isFinite(state.broadcastInfo?.onAirStartAt)
       ? REPLAY_CLOCK_VERSION
       : 2;
   }
@@ -2559,7 +2841,7 @@
   function migrateReplayClockToOnAir() {
     const route = currentReplayAnchorKey();
     const record = state.replayAnchors[route];
-    const broadcastStart = Number(state.broadcastInfo?.onAirStartAt);
+    const broadcastStart = state.broadcastInfo?.onAirStartAt;
     const sessionStart = Number(
       state.selectedSession?.startedAt || state.selectedSession?._creationTime
     );
@@ -2745,14 +3027,19 @@
       : anchor
         ? `영상 ${formatPlaybackTime(anchor.videoTime)}에 “${anchor.messageText || "선택한 번역"}” 기준으로 저장됨`
         : hasExactOnAirStart
-          ? `위버스의 초 단위 라이브 시작 시각 ${core.formatKoreanTime(state.broadcastInfo.onAirStartAt)}을 자동 기준으로 사용합니다. 어긋나는 예외 방송은 대사 하나를 직접 맞출 수 있습니다.`
+          ? `${typeof isYouTubePage === "function" && isYouTubePage() ? "유튜브" : "위버스"}의 초 단위 라이브 시작 시각 ${core.formatKoreanTime(state.broadcastInfo.onAirStartAt)}을 자동 기준으로 사용합니다. 어긋나는 예외 방송은 대사 하나를 직접 맞출 수 있습니다.`
           : hasBroadcastStart
-            ? `위버스 화면의 분 단위 시작 시각 ${core.formatKoreanTime(state.broadcastInfo.onAirStartAt)}을 임시 기준으로 사용합니다. 정확한 시각을 놓친 경우 방송 새로고침 또는 수동 싱크를 사용해 주세요.`
+            ? `${typeof isYouTubePage === "function" && isYouTubePage() ? "유튜브" : "위버스"} 화면의 분 단위 시작 시각 ${core.formatKoreanTime(state.broadcastInfo.onAirStartAt)}을 임시 기준으로 사용합니다. 정확한 시각을 놓친 경우 방송 새로고침 또는 수동 싱크를 사용해 주세요.`
             : "정확한 시작 시각을 확인할 수 없어 번역 세션 시각을 임시 기준으로 사용합니다.";
   }
 
   function applySettingsToUi({ renderContent = false } = {}) {
     const settings = state.settings;
+    if (isYouTubePage() && !isLiveRoute()) {
+      dom.panel.hidden = true;
+      dom.restoreButton.hidden = true;
+      return;
+    }
     const awaitingConsent = !state.privacyConsent;
     const opacity = settings.backgroundOpacity / 100;
     const widthLimits = renderPanelWidthControls();
@@ -2836,6 +3123,7 @@
     dom.showTextOutline.checked = settings.showTextOutline;
     dom.preferHighestQuality.checked = settings.preferHighestQuality;
     dom.highestQualitySection.hidden = !isWeversePage();
+    dom.youtubeEnabled.checked = settings.youtubeEnabled !== false;
     dom.layoutLocked.checked = settings.layoutLocked;
     dom.videoClickPriority.checked = settings.videoClickPriority;
     dom.positionValue.textContent = positionLabel(settings.position);
@@ -2937,9 +3225,10 @@
 
     if (state.selectedSession) {
       const isLiveSession = isLiveTranslationMode();
-      const activeLive = isLiveSession && state.selectedSession.live === true;
+      const upcoming = state.broadcastInfo?.isUpcoming === true;
+      const activeLive = !upcoming && isLiveSession && state.selectedSession.live === true;
       dom.sessionTitle.textContent = state.selectedSession.title || "한국어 번역";
-      dom.liveLabel.textContent = isLiveSession
+      dom.liveLabel.textContent = upcoming ? "대기" : isLiveSession
         ? activeLive ? "LIVE" : "번역 종료"
         : state.broadcastInfo?.live
           ? "번역 종료"
@@ -2985,6 +3274,7 @@
     sessionsRevision: 0,
     appliedGeneration: null,
     appliedPath: null,
+    appliedSelectionKey: null,
     appliedBroadcastKey: null,
     broadcastCheckedAt: 0,
     retryAt: 0,
@@ -3088,6 +3378,7 @@
     const roomId = state.selectedSession?._id || "";
     if (
       !state.privacyConsent ||
+      state.broadcastInfo?.isUpcoming ||
       !core.isValidSessionId(roomId) ||
       state.selectedSession?.live !== true ||
       !state.settings.visible ||
@@ -3141,9 +3432,11 @@
     closeLiveSyncClient();
     liveSync.appliedGeneration = null;
     liveSync.appliedPath = null;
+    liveSync.appliedSelectionKey = null;
     liveSync.appliedBroadcastKey = null;
     liveSync.broadcastCheckedAt = 0;
     if (clearSessions) {
+      liveSync.sessionsRevision += 1;
       liveSync.lastSessions = null;
     }
   }
@@ -3178,6 +3471,9 @@
 
   function convexClient() {
     if (!state.privacyConsent) {
+      return null;
+    }
+    if (!state.settings.visible || !isLiveRoute() || document.visibilityState === "hidden") {
       return null;
     }
     if (liveSync.client) {
@@ -3258,6 +3554,7 @@
     closeLiveSyncClient();
     liveSync.appliedGeneration = null;
     liveSync.appliedPath = null;
+    liveSync.appliedSelectionKey = null;
     liveSync.appliedBroadcastKey = null;
     scheduleLiveSyncRetry();
     setConnectionState("error");
@@ -3304,6 +3601,7 @@
     const requestPath = location.pathname;
     liveSync.appliedGeneration = requestGeneration;
     liveSync.appliedPath = requestPath;
+    liveSync.appliedSelectionKey = broadcastSelectionKey();
     state.lastSessionRefreshAt = Date.now();
     state.broadcastInfo = currentBroadcastInfo();
     liveSync.appliedBroadcastKey = broadcastInfoKey(state.broadcastInfo);
@@ -3319,13 +3617,15 @@
       return;
     }
     const requestGeneration = state.routeGeneration;
+    const requestKey = broadcastSelectionKey();
     liveSync.sessionsUnsubscribe = client.onUpdate(
       "sessions:list",
       { limit: 200 },
       (value) => {
         if (
           liveSync.client !== client ||
-          requestGeneration !== state.routeGeneration
+          requestGeneration !== state.routeGeneration ||
+          requestKey !== broadcastSelectionKey()
         ) {
           return;
         }
@@ -3393,6 +3693,7 @@
     if (
       !client ||
       !session ||
+      state.broadcastInfo?.isUpcoming ||
       session.live !== true ||
       !core.isValidSessionId(broadcastId) ||
       !state.settings.visible ||
@@ -3409,6 +3710,7 @@
     stopReactionsSubscription();
     liveSync.reactionsKey = key;
     const requestGeneration = state.routeGeneration;
+    const requestKey = broadcastSelectionKey();
     liveSync.reactionsUnsubscribe = client.onUpdate(
       "reactions:recent",
       { sessionId: broadcastId },
@@ -3416,6 +3718,7 @@
         if (
           liveSync.client !== client ||
           requestGeneration !== state.routeGeneration ||
+          requestKey !== broadcastSelectionKey() ||
           state.selectedSession?._id !== broadcastId ||
           liveSync.reactionsKey !== key
         ) {
@@ -3460,6 +3763,7 @@
     stopMessagesSubscription();
     liveSync.messagesKey = key;
     const requestGeneration = state.routeGeneration;
+    const requestKey = broadcastSelectionKey();
     liveSync.messagesUnsubscribe = client.onUpdate(
       "messages:list",
       { sessionId: session._id, limit },
@@ -3467,6 +3771,7 @@
         if (
           liveSync.client !== client ||
           requestGeneration !== state.routeGeneration ||
+          requestKey !== broadcastSelectionKey() ||
           state.selectedSession?._id !== session._id ||
           liveSync.messagesKey !== key
         ) {
@@ -3508,7 +3813,8 @@
     subscribeSessions();
     const routeChanged =
       liveSync.appliedGeneration !== state.routeGeneration ||
-      liveSync.appliedPath !== location.pathname;
+      liveSync.appliedPath !== location.pathname ||
+      liveSync.appliedSelectionKey !== broadcastSelectionKey();
     let broadcastChanged = false;
     if (Date.now() - liveSync.broadcastCheckedAt >= 2000) {
       liveSync.broadcastCheckedAt = Date.now();
@@ -3577,7 +3883,8 @@
       : null;
     // 같은 방송이 VOD로 바뀌어도 이미 연결한 번역방은 유지합니다. 시작 시각이
     // 새로 확인/보정되면 다시 비교하고, 멤버·플랫폼·시간 조건도 계속 검증합니다.
-    const replaySession = state.broadcastInfo?.live === false && previousCandidate &&
+    const replaySession = state.broadcastInfo?.platform !== "youtube" &&
+      state.broadcastInfo?.live === false && previousCandidate &&
       state.selectedBroadcastStart === broadcastStart &&
       Number(previousCandidate.startedAt || previousCandidate._creationTime) ===
         Number(previousSession.startedAt || previousSession._creationTime)
@@ -3629,7 +3936,7 @@
       sessionBecameArchive ||
       archiveMetadataChanged;
 
-    if (!isLiveTranslationMode() || state.selectedSession?.live !== true) {
+    if (state.broadcastInfo?.isUpcoming || !isLiveTranslationMode() || state.selectedSession?.live !== true) {
       stopReactionsSubscription();
     }
 
@@ -3718,6 +4025,7 @@
 
     const requestGeneration = state.routeGeneration;
     const requestPath = location.pathname;
+    const requestSelectionKey = broadcastSelectionKey();
     const sessionsRevisionAtStart = liveSync.sessionsRevision;
     state.sessionRequestRunning = true;
     state.lastSessionRefreshAt = Date.now();
@@ -3725,8 +4033,11 @@
       state.broadcastInfo = currentBroadcastInfo();
       const value = await queryTranslator("sessions:list", { limit: 200 });
       if (
+        !state.privacyConsent || !state.settings.visible || !isLiveRoute() ||
+        document.visibilityState === "hidden" ||
         requestGeneration !== state.routeGeneration ||
-        requestPath !== location.pathname
+        requestPath !== location.pathname ||
+        requestSelectionKey !== broadcastSelectionKey()
       ) {
         return;
       }
@@ -3739,6 +4050,7 @@
           )
         : [];
       liveSync.lastSessions = sessions;
+      state.broadcastInfo = currentBroadcastInfo();
       await applySessions(sessions, {
         forceMessages,
         forceHttpMessages: forceHttp
@@ -3746,6 +4058,7 @@
     } catch (error) {
       if (
         requestGeneration !== state.routeGeneration ||
+        requestSelectionKey !== broadcastSelectionKey() ||
         requestPath !== location.pathname
       ) {
         return;
@@ -3885,6 +4198,7 @@
     const offsetMs = currentReplayOffsetMs();
     const video = findVideoElement();
     const currentTime = Number(video?.currentTime);
+    if (!Number.isFinite(currentTime)) return 0;
     const rawBroadcastStartedAt = state.broadcastInfo?.onAirStartAt;
     const broadcastStartedAt = rawBroadcastStartedAt === null || rawBroadcastStartedAt === undefined
       ? Number.NaN
@@ -3960,6 +4274,10 @@
   }
 
   function updateMessageStatus() {
+    if (state.broadcastInfo?.isUpcoming) {
+      setStatus("방송 시작 대기 중");
+      return;
+    }
     if (!state.selectedSession) {
       setStatus(state.broadcastInfo?.live === true
         ? "이 방송의 번역을 기다리는 중 · 생성되면 자동으로 연결됩니다."
@@ -4390,7 +4708,8 @@
     if (hasMessageChanges) {
       renderMessages(newMessageIds);
     }
-    setConnectionState(isLiveTranslationMode() && state.selectedSession.live === true ? "live" : "archive");
+    setConnectionState(state.broadcastInfo?.isUpcoming ? "idle" :
+      isLiveTranslationMode() && state.selectedSession.live === true ? "live" : "archive");
     updateMessageStatus();
   }
 
@@ -4430,6 +4749,7 @@
 
     const requestGeneration = state.routeGeneration;
     const requestedSessionId = state.selectedSession._id;
+    const messageSelectionKey = broadcastSelectionKey();
     const messageRevisionAtStart = state.messageApplyRevision;
     state.messageRequestRunning = true;
     try {
@@ -4447,6 +4767,8 @@
       });
       if (
         requestGeneration !== state.routeGeneration ||
+        messageSelectionKey !== broadcastSelectionKey() ||
+        !state.privacyConsent || !state.settings.visible || !isLiveRoute() ||
         requestedSessionId !== state.selectedSession?._id
       ) {
         return;
@@ -4467,6 +4789,8 @@
     } catch (error) {
       if (
         requestGeneration !== state.routeGeneration ||
+        messageSelectionKey !== broadcastSelectionKey() ||
+        !state.privacyConsent || !state.settings.visible || !isLiveRoute() ||
         requestedSessionId !== state.selectedSession?._id
       ) {
         return;
@@ -4513,10 +4837,17 @@
   }
 
   function isAdVideo(video) {
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      return Boolean(videoPlayerRoot(video)?.matches?.(".ad-showing, .ad-interrupting"));
+    }
     return core.isLikelyAdVideoSource(video.currentSrc || video.src);
   }
 
   function visibleVideos() {
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      const player = document.getElementById("movie_player");
+      return player ? [...player.querySelectorAll("video")].filter(isVisibleVideo) : [];
+    }
     return [...document.querySelectorAll("video")].filter(isVisibleVideo);
   }
 
@@ -4528,11 +4859,14 @@
         state.staleRouteVideos.delete(video);
       }
     }
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      return videos;
+    }
     return videos.filter((video) => !state.staleRouteVideos.has(video));
   }
 
   function videoPlayerRoot(video) {
-    return video?.closest?.(".pzp-pc") || null;
+    return video?.closest?.(".pzp-pc, #movie_player") || null;
   }
 
   function rememberBoundRouteVideos(context) {
@@ -4657,9 +4991,16 @@
     if (!root) {
       return false;
     }
+    if (
+      typeof isYouTubePage === "function" &&
+      isYouTubePage() &&
+      root.matches?.(".ad-showing, .ad-interrupting")
+    ) {
+      return true;
+    }
     const candidates = [
       ...root.querySelectorAll(
-        'button, [role="button"], [class*="videoAdUi"], [class*="video-ad-ui"]'
+        'button, [role="button"], [class*="videoAdUi"], [class*="video-ad-ui"], .ytp-ad-player-overlay, .ytp-skip-ad-button'
       )
     ];
     return candidates.some((element) => {
@@ -4680,7 +5021,9 @@
       }`.replace(/\s+/g, " ").trim();
       return /^(?:skip ad|skip ads|광고 건너뛰기|광고를 건너뛰기)(?:\s|$)/i.test(
         label
-      ) || /(?:^|\s)video\s*ad\s*ui(?:\s|$)/i.test(element.className);
+      ) || /(?:^|\s)video\s*ad\s*ui(?:\s|$)/i.test(String(element.className || "")) ||
+        element.classList?.contains?.("ytp-ad-player-overlay") ||
+        element.classList?.contains?.("ytp-skip-ad-button");
     });
   }
 
@@ -4753,11 +5096,15 @@
   }
 
   function playbackContext() {
+    const youtube = typeof isYouTubePage === "function" && isYouTubePage();
+    if (youtube && (!state.privacyConsent || !state.settingsReady || !state.settings.youtubeEnabled)) {
+      return { root: null, main: null, ad: null, adPlaying: false };
+    }
     const videos = eligibleVisibleVideos();
-    const root = choosePlayerRoot(videos);
+    const root = youtube ? document.getElementById("movie_player") : choosePlayerRoot(videos);
     const scopedVideos = root
       ? videos.filter((video) => videoPlayerRoot(video) === root)
-      : videos;
+      : youtube ? [] : videos;
     const fallbackAds = activeShortAdVideos(scopedVideos);
     const indicator = hasVisibleAdIndicator(root);
     const adVideos = scopedVideos.filter(
@@ -4800,15 +5147,14 @@
 
   function findPlayerElement() {
     const context = playbackContext();
-    if (context.root) {
+    if (context.root && (!isYouTubePage() ||
+        visibleRectangleArea(context.root.getBoundingClientRect()) > 160 * 90)) {
       return context.root;
     }
     const video = context.main;
-    if (!video) {
-      return null;
-    }
+    if (!video) return null;
     const player = video.closest(
-      '.pzp-pc, [aria-label="비디오 플레이어"], [aria-label="Video player"]'
+      '.pzp-pc, #movie_player, [aria-label="비디오 플레이어"], [aria-label="Video player"]'
     );
     if (player) {
       const rect = player.getBoundingClientRect();
@@ -4826,7 +5172,7 @@
     }
     if (player.matches?.("video")) {
       return player.closest(
-        '.pzp-pc, [aria-label="비디오 플레이어"], [aria-label="Video player"]'
+        '.pzp-pc, #movie_player, [aria-label="비디오 플레이어"], [aria-label="Video player"]'
       ) || player.parentElement;
     }
     return player;
@@ -4851,7 +5197,7 @@
       return [];
     }
     return [...root.querySelectorAll(
-      '[role="menu"].pzp-settings, [role="menu"][class*="pzp-setting-"], [role="menu"][class*="pzp-ui-setting"]'
+      '[role="menu"].pzp-settings, [role="menu"][class*="pzp-setting-"], [role="menu"][class*="pzp-ui-setting"], .ytp-settings-menu'
     )].filter(isVisiblePlayerControl);
   }
 
@@ -5157,7 +5503,7 @@
   }
 
   function noteQualityUserActivity(event) {
-    if (!event.isTrusted) {
+    if (!event.isTrusted || !isWeversePage() || !state.settings.preferHighestQuality) {
       return;
     }
     const root = playerUiRoot();
@@ -5200,7 +5546,8 @@
     const menuSelector = [
       '[role="menu"].pzp-settings',
       '[role="menu"][class*="pzp-setting-"]',
-      '[role="menu"][class*="pzp-ui-setting"]'
+      '[role="menu"][class*="pzp-ui-setting"]',
+      ".ytp-settings-menu"
     ].join(",");
     const menuOverlaps = [...root.querySelectorAll(menuSelector)]
       .some((menu) => {
@@ -5239,7 +5586,8 @@
       '[role="menu"]',
       ".pzp-settings",
       '[class*="pzp-setting-"]',
-      '[class*="pzp-ui-setting"]'
+      '[class*="pzp-ui-setting"]',
+      ".ytp-settings-menu"
     ].join(",");
     return records.some((record) => {
       if (record.target?.closest?.(selector)) {
@@ -5259,7 +5607,7 @@
   }
 
   function bindPlayerMenuObserver() {
-    const root = playerUiRoot();
+    const root = isYouTubePage() && !isLiveRoute() ? null : playerUiRoot();
     if (root === state.playerMenuObserverRoot) {
       return;
     }
@@ -5337,6 +5685,24 @@
   function bindPlaybackVideo() {
     if (location.pathname !== state.lastPathname ||
         broadcastSelectionKey() !== state.lastBroadcastSelectionKey) {
+      return;
+    }
+    if (typeof isYouTubePage === "function" && isYouTubePage() && !isLiveRoute()) {
+      if (state.boundVideo) {
+        state.boundVideo.removeEventListener("seeking", handlePlaybackSeeking);
+        state.boundVideo.removeEventListener("seeked", handlePlaybackSeeking);
+        state.boundVideo.removeEventListener("timeupdate", handlePlaybackTimeUpdate);
+        state.boundVideo.removeEventListener("loadedmetadata", handlePlaybackSeeking);
+        state.boundVideo.removeEventListener("durationchange", handlePlaybackSeeking);
+        state.boundVideo = null;
+        state.boundVideoRoute = null;
+        state.boundPlayerRoot = null;
+      }
+      if (state.playerMenuObserver) {
+        state.playerMenuObserver.disconnect();
+        state.playerMenuObserver = null;
+        state.playerMenuObserverRoot = null;
+      }
       return;
     }
     const context = playbackContext();
@@ -5485,6 +5851,9 @@
 
   function placeOverlay() {
     ensureHostParent();
+    if (dom.panel.hidden && dom.restoreButton.hidden) {
+      return;
+    }
     const playerRect = currentPlayerRect();
 
     if (!dom.restoreButton.hidden) {
@@ -5900,6 +6269,8 @@
         throw new Error("실시간 연결을 준비하지 못했습니다.");
       }
       const clientId = await ensureReactionClientId();
+      if (client !== liveSync.client || state.selectedSession?._id !== broadcastId ||
+          !liveReactionsEnabled()) return;
       await client.mutation("reactions:react", {
         // reactions API의 sessionId는 연결 ID가 아니라 공개 방송 ID입니다.
         sessionId: broadcastId,
@@ -5917,7 +6288,8 @@
   }
 
   function needsTimingReload() {
-    return state.privacyConsent && isWeversePage() &&
+    return state.privacyConsent &&
+      (isWeversePage() || (typeof isYouTubePage === "function" && isYouTubePage())) &&
       isReplayTranslationMode() && state.broadcastInfo?.exactOnAirStart !== true &&
       !currentReplayAnchor();
   }
@@ -6148,6 +6520,11 @@
         enforceHighestQuality({ restart: true });
       }
     });
+    dom.youtubeEnabled.addEventListener("change", (event) => {
+      if (!isTrustedUiEvent(event)) return;
+      const enabled = dom.youtubeEnabled.checked;
+      updateSettings({ youtubeEnabled: enabled });
+    });
     dom.layoutLocked.addEventListener("change", () => {
       updateSettings({ layoutLocked: dom.layoutLocked.checked });
     });
@@ -6161,6 +6538,7 @@
       updateSettings({
         ...core.DEFAULT_SETTINGS,
         visible: state.settings.visible,
+        youtubeEnabled: state.settings.youtubeEnabled,
         selectedSessionId: state.settings.selectedSessionId
       });
       if (previousHighestQuality !== nextHighestQuality) {
@@ -6224,6 +6602,41 @@
     });
   }
 
+  function syncYouTubePreference() {
+    state.youtubeProbeId = null;
+    hookedYouTubeVideos.clear();
+    notifyPageHookPrivacyConsent();
+    if (state.settings.youtubeEnabled) {
+      requestHookedTiming();
+      return;
+    }
+    state.settingsOpen = false;
+    stopLivePresence();
+    stopLiveSync({ clearSessions: true });
+    clearLiveReleaseTimer();
+    state.routeGeneration += 1;
+    state.sessionRequestRunning = false;
+    state.messageRequestRunning = false;
+    state.sessionRefreshPending = false;
+    state.sessionForceMessagesPending = false;
+    state.sessionForceHttpPending = false;
+    state.messageForcePending = false;
+    state.sessions = [];
+    state.selectedSession = null;
+    state.selectedSessionKey = null;
+    state.selectedBroadcastStart = null;
+    state.broadcastInfo = null;
+    state.messages = [];
+    state.seenMessageIds.clear();
+    state.hasLoadedMessages = false;
+    state.messageApplyRevision += 1;
+    state.liveReleasedThrough = null;
+    resetMessageViewportState();
+    bindPlaybackVideo();
+    renderSessions();
+    renderMessages(new Set(), { forceRender: true });
+  }
+
   function handleRouteOrVisibilityTick() {
     bindPlaybackVideo();
     if (location.pathname !== state.lastPathname ||
@@ -6231,6 +6644,7 @@
       stopLivePresence();
       stopLiveSync({ clearSessions: true });
       state.lastPathname = location.pathname;
+      state.youtubeProbeId = null;
       state.lastBroadcastSelectionKey = broadcastSelectionKey();
       state.routeGeneration += 1;
       const staleRouteVideos = new Map(state.staleRouteVideos);
@@ -6288,6 +6702,16 @@
       }
     }
 
+    if (isYouTubePage() && state.privacyConsent && state.settings.youtubeEnabled &&
+        isYouTubeWatchLikeRoute() && document.visibilityState !== "hidden") {
+      const videoId = currentYouTubeVideoId();
+      const hooked = videoId ? hookedYouTubeVideos.get(videoId) : null;
+      if (!hooked || hooked.isUpcoming || (hooked.isLiveContent &&
+          (!hooked.startTimestamp || hooked.isLive || state.broadcastInfo?.live == null))) {
+        requestHookedTiming();
+      }
+    }
+
     const liveRoute = isLiveRoute();
     const shouldHidePanel = !state.settings.visible || !liveRoute;
     const shouldHideRestore = state.settings.visible || !liveRoute;
@@ -6320,9 +6744,21 @@
     if (!request || request.type !== "toggle-cutiestreet-overlay") {
       return false;
     }
-    if (!state.privacyConsent) {
-      openPrivacyOptions();
-      return false;
+    if (!state.privacyConsent) return false;
+    if (isYouTubePage()) {
+      if (state.settings.youtubeEnabled === false) {
+        const videoId = currentYouTubeVideoId();
+        if (!videoId || !state.settingsReady) return false;
+        state.youtubeProbeId = crypto.randomUUID();
+        window.postMessage({
+          source: HOOK_REQUEST_SOURCE, type: YOUTUBE_HOOK_REQUEST_TYPE,
+          videoId, probeId: state.youtubeProbeId
+        }, location.origin);
+        return false;
+      }
+      if (!isYouTubeLiveRoute()) {
+        return false;
+      }
     }
     const nextVisible = !state.settings.visible;
     updateSettings({ visible: nextVisible });
@@ -6339,11 +6775,23 @@
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === "sync" && changes[STORAGE_KEY]) {
+      state.settingsRevision += 1;
       const wasVisible = state.settings.visible;
+      const wasYouTubeEnabled = state.settings.youtubeEnabled !== false;
       const previousHighestQuality = state.settings.preferHighestQuality;
       const previousShowTime = state.settings.showTime;
       const previousShowTranslator = state.settings.showTranslator;
       state.settings = core.normalizeSettings(changes[STORAGE_KEY].newValue);
+      const isYouTubeEnabled = state.settings.youtubeEnabled !== false;
+      const disabledOnYouTube =
+        typeof isYouTubePage === "function" && isYouTubePage() && !isYouTubeEnabled;
+      if (wasYouTubeEnabled !== isYouTubeEnabled &&
+          typeof isYouTubePage === "function" && isYouTubePage()) {
+        syncYouTubePreference();
+      }
+      if (disabledOnYouTube) {
+        state.settingsOpen = false;
+      }
       if (previousHighestQuality !== state.settings.preferHighestQuality) {
         state.qualityEnableEpoch += 1;
         resetQualityAutomation({ clearRunKey: true });
@@ -6357,11 +6805,12 @@
           previousShowTranslator !== state.settings.showTranslator
       });
       scheduleLiveRelease();
-      if (!state.settings.visible) {
+      if (!state.settings.visible || disabledOnYouTube) {
         pauseHighestQualityAutomation();
         stopLivePresence();
-        stopLiveSync();
-      } else if (!wasVisible && isLiveRoute()) {
+        stopLiveSync({ clearSessions: disabledOnYouTube });
+      } else if ((!wasVisible || (typeof isYouTubePage === "function" && isYouTubePage() &&
+          !wasYouTubeEnabled && isYouTubeEnabled)) && isLiveRoute()) {
         resumeHighestQualityAutomation();
         void refreshSessions({ forceMessages: true });
       }
@@ -6396,6 +6845,10 @@
         state.settingsOpen = false;
         pauseHighestQualityAutomation();
         hookedTimings.clear();
+        if (typeof hookedYouTubeVideos !== "undefined") {
+          hookedYouTubeVideos.clear();
+        }
+        state.youtubeProbeId = null;
         stopLivePresence();
         stopLiveSync({ clearSessions: true });
         clearLiveReleaseTimer();
@@ -6430,6 +6883,7 @@
   async function initialize() {
     ensureHostParent();
     bindUiEvents();
+    const settingsRevision = state.settingsRevision;
     const privacyConsentRevision = state.privacyConsentRevision;
     const replayAnchorsRevision = state.replayAnchorsRevision;
     const [
@@ -6449,14 +6903,17 @@
         return granted;
       })
     ]);
-    state.settings = core.normalizeSettings(storedSettings);
+    if (settingsRevision === state.settingsRevision) {
+      state.settings = core.normalizeSettings(storedSettings);
+    }
+    state.settingsReady = true;
     if (replayAnchors !== null && replayAnchorsRevision === state.replayAnchorsRevision) {
       state.replayAnchors = replayAnchors;
       state.replayAnchorsReady = true;
     }
-    state.reactionClientId = reactionClientId;
     if (privacyConsentRevision === state.privacyConsentRevision) {
       state.privacyConsent = privacyConsent;
+      state.reactionClientId = privacyConsent ? reactionClientId : "";
     }
     notifyPageHookPrivacyConsent();
     requestHookedTiming();
@@ -6471,6 +6928,12 @@
     renderSessions();
 
     window.addEventListener("resize", requestPlacement, { passive: true });
+    if (typeof isYouTubePage === "function" && isYouTubePage()) {
+      window.addEventListener("yt-navigate-finish", () => {
+        requestHookedTiming();
+        handleRouteOrVisibilityTick();
+      });
+    }
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         stopLiveSync({ clearSessions: true });

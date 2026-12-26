@@ -17,6 +17,10 @@ const hookSource = fs.readFileSync(
   path.join(root, "page-hook.js"),
   "utf8"
 );
+const youtubeHookSource = fs.readFileSync(
+  path.join(root, "youtube-page-hook.js"),
+  "utf8"
+);
 const backgroundSource = fs.readFileSync(
   path.join(root, "background.js"),
   "utf8"
@@ -42,6 +46,7 @@ assert.deepEqual(manifest.options_ui, {
 assert.deepEqual(manifest.host_permissions, [
   "https://weverse.io/*",
   "https://www.instagram.com/*",
+  "https://www.youtube.com/*",
   "https://api.cutiestreet.kro.kr/*"
 ]);
 assert.equal(manifest.content_scripts[0].world, "MAIN");
@@ -49,16 +54,22 @@ assert.deepEqual(manifest.content_scripts[0].js, ["page-hook.js"]);
 assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://weverse.io/*"
 ]);
-assert.deepEqual(manifest.content_scripts[1].js, [
+assert.equal(manifest.content_scripts[1].world, "MAIN");
+assert.deepEqual(manifest.content_scripts[1].js, ["youtube-page-hook.js"]);
+assert.deepEqual(manifest.content_scripts[1].matches, [
+  "https://www.youtube.com/*"
+]);
+assert.deepEqual(manifest.content_scripts[2].js, [
   "vendor/convex.js",
   "core.js",
   "content.js"
 ]);
-assert.deepEqual(manifest.content_scripts[1].matches, [
+assert.deepEqual(manifest.content_scripts[2].matches, [
   "https://weverse.io/*",
-  "https://www.instagram.com/*"
+  "https://www.instagram.com/*",
+  "https://www.youtube.com/*"
 ]);
-assert.deepEqual(manifest.content_scripts[2], {
+assert.deepEqual(manifest.content_scripts[3], {
   matches: ["https://cutiestreet-live-translator.vercel.app/*"],
   js: ["identity-bridge.js"],
   run_at: "document_start"
@@ -67,7 +78,8 @@ assert.deepEqual(manifest.web_accessible_resources, [{
   resources: ["icons/reaction-cute-noto.svg"],
   matches: [
     "https://weverse.io/*",
-    "https://www.instagram.com/*"
+    "https://www.instagram.com/*",
+    "https://www.youtube.com/*"
   ]
 }]);
 
@@ -86,6 +98,7 @@ assert.match(
 );
 assert.match(backgroundSource, /["']https:\/\/weverse\.io["']/);
 assert.match(backgroundSource, /["']https:\/\/www\.instagram\.com["']/);
+assert.match(backgroundSource, /["']https:\/\/www\.youtube\.com["']/);
 assert.match(
   backgroundSource,
   /if\s*\(!request\s*\|\|\s*!isAllowedContentSender\(sender\)\)\s*\{\s*return false;/
@@ -93,9 +106,14 @@ assert.match(
 assert.match(backgroundSource, /importScripts\("vendor\/convex\.js"\)/);
 assert.doesNotMatch(vendorSource, /\beval\s*\(|new\s+Function\s*\(/);
 assert.doesNotMatch(
-  `${contentSource}\n${hookSource}`,
+  `${contentSource}\n${hookSource}\n${youtubeHookSource}`,
   /createElement\s*\(\s*["']script["']|import\s*\(\s*["']https?:/
 );
+assert.doesNotMatch(
+  youtubeHookSource,
+  /document\.cookie|localStorage|translator-token|authorization/i
+);
+assert.match(youtubeHookSource, /TARGET_CHANNEL_ID\s*=\s*"UCEz-AFAg3EUKsxraad1puQA"/);
 assert.match(contentSource, /attachShadow\(\{\s*mode:\s*["']closed["']\s*\}\)/);
 assert.doesNotMatch(contentSource, /attachShadow\(\{\s*mode:\s*["']open["']\s*\}\)/);
 assert.doesNotMatch(cuteReactionSvg, /<script\b|\bon\w+\s*=|javascript:/i);
